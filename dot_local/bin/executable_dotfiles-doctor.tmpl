@@ -265,10 +265,21 @@ fi
 
 section 'Atuin integration'
 atuin_hook_home=$(mktemp -d "${TMPDIR:-/tmp}/atuin-pi-hook.XXXXXX")
-atuin_hook_output=$(HOME="$atuin_hook_home" USERPROFILE="$atuin_hook_home" atuin hook install pi 2>&1)
+atuin_hook_output=$(HOME="$atuin_hook_home" USERPROFILE="$atuin_hook_home" atuin setup --only --agent-history --agents pi 2>&1)
 atuin_hook_code=$?
 atuin_generated_extension=$atuin_hook_home/.pi/agent/extensions/atuin.ts
 atuin_managed_extension=$HOME/.pi/agent/extensions/atuin.ts
+# The shared snapshot uses PATH instead of upstream's installer-machine path.
+if [[ -f $atuin_generated_extension ]]; then
+  node - "$atuin_generated_extension" <<'NODE'
+const fs = require("node:fs");
+const path = process.argv[2];
+const source = fs.readFileSync(path, "utf8")
+  .replace(/\/\/ Replaced with atuin's absolute path[^\n]*\n\/\/ the shell's PATH\.\nconst ATUIN = "[^"\n]+";\n/, "")
+  .replace(/\bATUIN,/g, '"atuin",');
+fs.writeFileSync(path, source);
+NODE
+fi
 if (( atuin_hook_code != 0 )); then
   fail "Could not generate Atuin's bundled pi extension (exit $atuin_hook_code)"
   [[ -z $atuin_hook_output ]] || printf '%s\n' "$atuin_hook_output" | sed 's/^/     /'
@@ -280,7 +291,7 @@ elif cmp -s "$atuin_generated_extension" "$atuin_managed_extension"; then
   pass "Managed pi extension matches Atuin $(atuin --version 2>/dev/null | first_line)"
 else
   fail "Managed pi extension differs from the extension bundled with the installed Atuin"
-  info "Regenerate it with: HOME=<temporary-directory> atuin hook install pi"
+  info "Regenerate it with: HOME=<temporary-directory> atuin setup --only --agent-history --agents pi"
 fi
 rm -rf "$atuin_hook_home"
 

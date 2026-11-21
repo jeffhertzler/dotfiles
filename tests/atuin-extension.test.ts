@@ -30,17 +30,22 @@ function createHarness() {
 	return { calls, handlers };
 }
 
-test("managed extension exactly matches the installed Atuin release", (t) => {
+test("managed extension matches Atuin with a portable executable path", (t) => {
 	const home = mkdtempSync(join(tmpdir(), "atuin-pi-extension-test-"));
 	t.after(() => rmSync(home, { recursive: true, force: true }));
 
-	const result = spawnSync("atuin", ["hook", "install", "pi"], {
+	const result = spawnSync("atuin", ["setup", "--only", "--agent-history", "--agents", "pi"], {
 		encoding: "utf8",
 		env: { ...process.env, HOME: home, USERPROFILE: home },
 	});
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 
-	const generated = readFileSync(join(home, ".pi", "agent", "extensions", "atuin.ts"), "utf8");
+	// Upstream embeds the installer machine's absolute path. Chezmoi's shared
+	// snapshot intentionally resolves the mise-managed executable through PATH.
+	const generated = readFileSync(join(home, ".pi", "agent", "extensions", "atuin.ts"), "utf8")
+		.replace(/\/\/ Replaced with atuin's absolute path[^\n]*\n\/\/ the shell's PATH\.\nconst ATUIN = "[^"\n]+";\n/, "")
+		.replace(/\bATUIN, /g, '"atuin", ')
+		.replace(/\bATUIN,\n/g, '"atuin",\n');
 	assert.equal(
 		readFileSync(managedExtension, "utf8"),
 		generated,
