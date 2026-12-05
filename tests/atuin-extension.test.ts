@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -122,4 +125,45 @@ test("records structured and bracketed failure statuses from the bundled hook", 
 		);
 		assert.deepEqual(calls[1].args, ["history", "end", "history-id", "--exit", expected]);
 	}
+});
+
+test("reports session identity before startup completes without changing sharing settings", async (t) => {
+	const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: () => true });
+	const spawn = t.mock.method(childProcess, "spawn", () => child);
+	syncBuiltinESMExports();
+	t.after(() => { spawn.mock.restore(); syncBuiltinESMExports(); });
+	const { handlers, calls } = createHarness();
+	const handler = handlers.get("session_start")?.[0];
+	assert.ok(handler, "Atuin session-start hook is registered");
+
+	let settled = false;
+	const pending = Promise.resolve(handler({}, {
+		cwd: "/repo/path with spaces",
+		sessionManager: { getSessionId: () => "session-id" },
+	})).then(() => { settled = true; });
+	await Promise.resolve();
+	assert.equal(settled, false, "waits for Atuin to hear the session event");
+	assert.deepEqual(spawn.mock.calls[0].arguments, [
+		"atuin", ["hook", "pi"],
+		{ cwd: "/repo/path with spaces", stdio: ["pipe", "ignore", "ignore"] },
+	]);
+	assert.deepEqual(JSON.parse(child.stdin.read().toString()), {
+		hook_event_name: "SessionStart", session_id: "session-id", cwd: "/repo/path with spaces",
+	});
+	assert.deepEqual(calls, [], "does not run setup or share commands");
+	child.emit("close", 0);
+	await pending;
+});
+
+test("an unavailable Atuin never blocks session startup", async (t) => {
+	const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: () => true });
+	const spawn = t.mock.method(childProcess, "spawn", () => child);
+	syncBuiltinESMExports();
+	t.after(() => { spawn.mock.restore(); syncBuiltinESMExports(); });
+	const { handlers } = createHarness();
+	const handler = handlers.get("session_start")?.[0];
+	assert.ok(handler);
+	const pending = handler({}, { cwd: "/repo", sessionManager: { getSessionId: () => "id" } });
+	child.emit("error", new Error("ENOENT"));
+	await pending;
 });
