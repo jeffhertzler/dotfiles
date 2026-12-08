@@ -1,14 +1,13 @@
 ## Tests
 
-Run the complete TypeScript suite from the repository root with:
+Run tests relevant to the changed component. Expand coverage when shared code
+changes affect other components; run the full suite only for a concrete
+repository-wide impact or an explicit request.
 
-```sh
-tsx --test tests/*.test.ts
-```
-
-This is the authoritative test command. The TSX loader resolves the runtime
-dependencies used by the managed Pi extensions; `bun test` and plain
-`node --test` do not exercise the suite correctly.
+For TypeScript tests, use `tsx --test` with the relevant test file paths from the
+repository root. The TSX loader resolves runtime dependencies used by the managed
+Pi extensions; `bun test` and plain `node --test` do not exercise those tests
+correctly.
 
 ## Agent skills
 
