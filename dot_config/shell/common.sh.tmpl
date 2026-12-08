@@ -13,9 +13,10 @@ export PI_BLACKHOLE_SHOW_PRE_COMPACTION_MESSAGE=false
 
 alias h='herdr'
 alias lag='lazygit'
-alias pb='pi-bolt'
+# Keep the managed Herdr launcher as `pi`, while marked panes select Bolt.
+. "$XDG_CONFIG_HOME/shell/pi.sh"
 alias pbu='pi-bolt update'
-alias piue='pi update --extensions'
+alias piue='command pi update --extensions'
 alias pbue='pi-bolt update --extensions'
 alias v='nvim .'
 alias vi='nvim'
