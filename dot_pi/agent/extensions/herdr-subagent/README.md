@@ -1,4 +1,16 @@
-# Subagent Result retention
+# Managed Herdr subagents
+
+## Harness inheritance (Linux, Bash/Zsh)
+
+New Tasks use Pi-Bolt when the actual parent executable is Pi-Bolt; stock Pi parents use stock Pi. Detection reads `--version` from `process.execPath`, with a five-second timeout and bounded output: native Bolt identifies its product, while Node/Bun identify their runtime. These metadata commands start no session/model request; Bolt exits before loading extensions. Detection is independent of PATH, so an absolute-path launch or a running older Bolt remains Bolt when PATH changes. Neither Bun alone, argv (which `--herdr-pi` can spoof), nor an inherited pane marker selects Bolt. The supported SDKs do not export a distinguishing `APP_NAME`. Unreadable or unrecognized runtime metadata blocks new child launches instead of guessing stock Pi, while saved Task tools remain available.
+
+Every new child tab gets an explicit `PI_HERDR_HARNESS=pi-bolt` or `pi`, overriding inherited pane state. Herdr still owns `agent start --kind pi`, managed prompt delivery, and lifecycle checks. The managed `${XDG_CONFIG_HOME:-$HOME/.config}/shell/pi.sh`, sourced by `common.sh` in the destination interactive Bash/Zsh shell, routes `pi` according to that marker. Its Bolt branch supplies `--herdr-pi`; the extension does not add Bolt-only native arguments or launch a separate unmanaged process. Tools, provider/model, thinking, cwd, completion, attention, and wait guards are unchanged. This is not a Windows launch contract.
+
+Deploy `pi.sh` and the `common.sh` sourcing change **before** this extension. A detected Bolt launch requires an executable `pi-bolt` on PATH and a readable managed routing file; missing prerequisites fail before Task artifacts or Herdr resources are created, never by falling back to stock Pi. Recovered Bolt Tasks have the same preflight. Presence alone cannot verify that an already-running shell loaded the new routing, so restart old shells after deploying it. Injected test clients do not require a real home-directory routing file.
+
+The Task manifest persists `harness`, independently of the current parent. Interrupted Bolt Tasks still resume Bolt after a stock-parent restart, and stock Tasks still resume stock under a Bolt parent. Existing managed tabs keep their launch-time environment; reopened tabs receive the persisted explicit marker. Legacy manifests without `harness` represent stock-Pi Tasks. If such a Task's process is absent, recovery creates an explicitly stock-routed tab instead of trusting a potentially inherited marker, retaining its saved Agent conversation and Task identity. Any old tab stays intact: an absent agent does not establish that the terminal is idle or safe to close. An unavailable required Bolt binary leaves the Task interrupted and recoverable.
+
+## Subagent Result retention
 
 A Task's completion, Result delivery, and tab cleanup are separate events.
 
@@ -55,8 +67,10 @@ For pre-fix Tasks whose records were deleted, wait can recover a Result already 
 Run from the dotfiles repository root:
 
 ```sh
-tsx --test tests/*.test.ts
+tsx --test tests/herdr-subagent-harness.test.ts tests/herdr-subagent.test.ts tests/herdr-subagent-retention.test.ts tests/herdr-subagent-prune-cli.test.ts
 ```
+
+Harness tests inject executable identities and temporary PATHs, exercising the production client's tab-env and managed-launch CLI path without starting real agents: stock/Bolt runtime metadata, argv spoofing, generic Bun, inherited/invalid markers, missing/mismatched PATH installations, unknown runtime identity, XDG routing, missing prerequisites, and existing/reopened/legacy tabs across parent restart.
 
 The tests cover completion while the parent is busy followed by a late wait, automatic next-turn delivery and batching, no redelivery after subsequent retrieval or final settlement, pending Results across reload/branch changes/abort, idle wake-up while other children are still working, legacy queued-but-not-recorded delivery followed by restart, repeat retrieval, terminal close, concurrent automatic/explicit cleanup, branch and session ownership, cancelled Tasks, large reports, and recovery of pre-fix transcript Results. Retention tests use temporary stores and controlled timestamps to exercise expiry, preview, configuration, ownership checks, and protection of unrelated histories.
 

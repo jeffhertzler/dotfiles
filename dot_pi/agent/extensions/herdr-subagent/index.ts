@@ -1,5 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  accessSync,
+  constants,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -15,6 +17,13 @@ import { isAbsolute, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { readRetentionDays, sweepSubagentRetention } from "./retention.ts";
+import {
+  detectHarness,
+  HARNESS_ENV,
+  requireHarness,
+  type Harness,
+  type HostInfo,
+} from "./harness.ts";
 
 const CHILD_ENV = "PI_HERDR_SUBAGENT";
 const DEPTH_ENV = "PI_HERDR_SUBAGENT_DEPTH";
@@ -94,6 +103,8 @@ interface TaskManifest {
   name: string;
   agentName: string;
   agentSessionId: string;
+  // Absent only on legacy (stock Pi) Tasks. Preserve the launch choice on restart.
+  harness?: Harness;
   interactive: boolean;
   cwd: string;
   workspaceId: string;
@@ -171,6 +182,8 @@ interface PiLike {
 
 export interface InstallOptions {
   herdr?: HerdrClient;
+  host?: HostInfo;
+  routingFile?: string;
   artifactRoot?: string;
   sessionRoot?: string;
   now?: () => number;
@@ -411,6 +424,7 @@ function readTaskManifest(path: string): TaskManifest | undefined {
       typeof manifest.name !== "string" ||
       typeof manifest.agentName !== "string" ||
       typeof manifest.agentSessionId !== "string" ||
+      (manifest.harness !== undefined && manifest.harness !== "pi" && manifest.harness !== "pi-bolt") ||
       typeof manifest.interactive !== "boolean" ||
       typeof manifest.cwd !== "string" ||
       typeof manifest.workspaceId !== "string" ||
@@ -689,6 +703,37 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
   if (depth >= DEFAULT_MAX_DEPTH) return;
 
   const herdr = options.herdr ?? createHerdrClient(pi);
+  const searchPath = (): string => env.PATH ?? process.env.PATH ?? "";
+  const harness: Harness | Error = (() => {
+    try { return detectHarness(options.host ?? { execPath: process.execPath }); }
+    catch (error) { return error instanceof Error ? error : new Error(String(error)); }
+  })();
+  const requireLaunchHarness = (selected: Harness): void => {
+    requireHarness(selected, searchPath());
+    if (selected !== "pi-bolt" || options.herdr) return;
+    const routingFile = options.routingFile ??
+      join(env.XDG_CONFIG_HOME ?? join(env.HOME ?? process.env.HOME ?? "/tmp", ".config"), "shell", "pi.sh");
+    try {
+      if (!statSync(routingFile).isFile()) throw new Error("not a file");
+      accessSync(routingFile, constants.R_OK);
+    } catch (cause) {
+      throw new Error(
+        `Pi-Bolt subagent requires managed shell routing at ${routingFile}; deploy shell routing before the extension`,
+        { cause },
+      );
+    }
+  };
+  const childEnvironment = (
+    task: Pick<TaskManifest, "harness" | "resultFile" | "stateFile" | "token" | "interactive">,
+  ): Record<string, string> => ({
+    [HARNESS_ENV]: task.harness ?? "pi",
+    [CHILD_ENV]: "1",
+    [DEPTH_ENV]: String(depth + 1),
+    [RESULT_FILE_ENV]: task.resultFile,
+    [STATE_FILE_ENV]: task.stateFile,
+    [TOKEN_ENV]: task.token,
+    ...(task.interactive ? { [INTERACTIVE_ENV]: "1" } : {}),
+  });
   const agentDirectory =
     env.PI_CODING_AGENT_DIR ?? join(env.HOME ?? process.env.HOME ?? "/tmp", ".pi", "agent");
   const artifactRoot = options.artifactRoot ?? join(agentDirectory, "subagents");
@@ -1425,24 +1470,22 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
             throw new Error(`Could not verify whether subagent ${task.agentName} is still running`);
           }
           if (agentPresence === "absent") {
+            requireLaunchHarness(task.harness ?? "pi");
             const tabPresence = await herdr.getTabPresence(task.tabId);
             if (tabPresence === "unknown") {
               throw new Error(`Could not verify whether subagent tab ${task.tabId} is still open`);
             }
-            if (tabPresence === "absent") {
+            // Legacy tabs predate explicit routing and may have inherited an
+            // unrelated pane marker. Start a fresh routed tab; leave the old tab
+            // intact because an absent agent does not prove its terminal is idle.
+            if (tabPresence === "absent" || task.harness === undefined) {
               const surface = await herdr.createTab({
                 workspaceId: env.HERDR_WORKSPACE_ID ?? task.workspaceId,
                 cwd: task.cwd,
                 label: task.name,
-                env: {
-                  [CHILD_ENV]: "1",
-                  [DEPTH_ENV]: String(depth + 1),
-                  [RESULT_FILE_ENV]: task.resultFile,
-                  [STATE_FILE_ENV]: task.stateFile,
-                  [TOKEN_ENV]: task.token,
-                  ...(task.interactive ? { [INTERACTIVE_ENV]: "1" } : {}),
-                },
+                env: childEnvironment(task),
               });
+              task.harness ??= "pi";
               task.workspaceId = env.HERDR_WORKSPACE_ID ?? task.workspaceId;
               task.tabId = surface.tabId;
               task.paneId = surface.paneId;
@@ -1622,6 +1665,9 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
       const tools = resolveTools(pi, params.tools);
       const childTools = [...new Set([...tools, "finish_task", "request_attention"])];
 
+      // Identity failures block new launches, not retrieval/recovery of saved Tasks.
+      if (harness instanceof Error) throw harness;
+      requireLaunchHarness(harness);
       const id = randomUUID();
       const token = randomBytes(16).toString("hex");
       const parentSessionId = ctx.sessionManager.getSessionId();
@@ -1639,14 +1685,7 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
           workspaceId: env.HERDR_WORKSPACE_ID,
           cwd,
           label: displayName,
-          env: {
-            [CHILD_ENV]: "1",
-            [DEPTH_ENV]: String(depth + 1),
-            [RESULT_FILE_ENV]: resultFile,
-            [STATE_FILE_ENV]: stateFile,
-            [TOKEN_ENV]: token,
-            ...(interactive ? { [INTERACTIVE_ENV]: "1" } : {}),
-          },
+          env: childEnvironment({ harness, resultFile, stateFile, token, interactive }),
         });
       } catch (error) {
         rmSync(resultDirectory, { recursive: true, force: true });
@@ -1662,6 +1701,7 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
         name: displayName,
         agentName,
         agentSessionId: id,
+        harness,
         interactive,
         cwd,
         workspaceId: env.HERDR_WORKSPACE_ID,
