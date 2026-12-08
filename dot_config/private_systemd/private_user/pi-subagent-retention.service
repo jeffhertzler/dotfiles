@@ -1,0 +1,12 @@
+[Unit]
+Description=Prune acknowledged, expired Pi subagent results
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node %h/.pi/agent/extensions/herdr-subagent/prune.mjs --apply
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=512M
+MemorySwapMax=0
+NoNewPrivileges=yes
+UMask=0077

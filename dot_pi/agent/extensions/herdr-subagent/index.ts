@@ -14,7 +14,7 @@ import {
 import { isAbsolute, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { sweepSubagentRetention } from "./retention.ts";
+import { readRetentionDays, sweepSubagentRetention } from "./retention.ts";
 
 const CHILD_ENV = "PI_HERDR_SUBAGENT";
 const DEPTH_ENV = "PI_HERDR_SUBAGENT_DEPTH";
@@ -694,8 +694,6 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
   const artifactRoot = options.artifactRoot ?? join(agentDirectory, "subagents");
   const sessionRoot = options.sessionRoot ?? join(agentDirectory, "sessions");
   const now = options.now ?? Date.now;
-  let lastRetentionSweep = -Infinity;
-  let lastRetentionWarning: string | undefined;
   const pollIntervalMs = options.pollIntervalMs ?? 250;
   const livenessIntervalMs = options.livenessIntervalMs ?? 2_000;
   const activeTasks = new Map<string, ActiveTask>();
@@ -870,41 +868,6 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
     };
   };
 
-  const retentionDays = (): number => {
-    const path = join(artifactRoot, "retention.json");
-    if (!existsSync(path)) return 30;
-    const settings = JSON.parse(readFileSync(path, "utf8"));
-    if (
-      !settings || typeof settings !== "object" || Array.isArray(settings) ||
-      Object.keys(settings).some((key) => key !== "retentionDays") ||
-      !Number.isSafeInteger(settings.retentionDays) || settings.retentionDays < 0
-    ) {
-      throw new Error(`Invalid ${path}: expected { "retentionDays": a nonnegative integer }; 0 disables cleanup`);
-    }
-    return settings.retentionDays;
-  };
-
-  const runRetention = (dryRun: boolean) => {
-    const days = retentionDays();
-    const report = sweepSubagentRetention({ artifactRoot, sessionRoot, retentionDays: days, now: now(), dryRun });
-    return { days, ...report };
-  };
-
-  const automaticRetention = (ctx: any): void => {
-    if (now() - lastRetentionSweep < 86_400_000) return;
-    lastRetentionSweep = now();
-    try {
-      const report = runRetention(false);
-      const warning = report.warnings.length ? report.warnings.slice(0, 3).join("\n") : undefined;
-      if (warning && warning !== lastRetentionWarning) ctx.ui?.notify?.(`Subagent cleanup: ${warning}`, "warning");
-      lastRetentionWarning = warning;
-    } catch (error) {
-      const warning = String(error);
-      if (warning !== lastRetentionWarning) ctx.ui?.notify?.(`Subagent cleanup skipped: ${warning}`, "warning");
-      lastRetentionWarning = warning;
-    }
-  };
-
   pi.registerCommand("subagent-prune", {
     description: "Preview expired subagent artifacts; --apply runs cleanup. Active Tasks and parent transcripts are preserved.",
     handler: async (args: string, ctx: any) => {
@@ -915,10 +878,11 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
       }
       try {
         const dryRun = arg !== "--apply";
-        const report = runRetention(dryRun);
-        const text = report.days === 0 ? "Subagent artifact cleanup is disabled."
+        const days = readRetentionDays(artifactRoot);
+        const report = sweepSubagentRetention({ artifactRoot, sessionRoot, retentionDays: days, now: now(), dryRun });
+        const text = days === 0 ? "Subagent artifact cleanup is disabled."
           : [
-            `Subagent cleanup ${dryRun ? "preview" : "complete"}: ${report.days}-day retention.`,
+            `Subagent cleanup ${dryRun ? "preview" : "complete"}: ${days}-day retention.`,
             `${report.eligible.length} eligible Task(s); ${report.expired.length} ${dryRun ? "due for cleanup" : "cleaned"}.`,
             ...report.expired.slice(0, 20).map((id) => `  ${id}`),
             ...(report.expired.length > 20 ? ["  Further Task IDs omitted."] : []),
@@ -1305,10 +1269,7 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
     renderTasks();
   };
 
-  pi.on("session_start", async (_event, ctx: any) => {
-    await restoreOwnedTasks(ctx);
-    automaticRetention(ctx);
-  });
+  pi.on("session_start", (_event, ctx: any) => restoreOwnedTasks(ctx));
   pi.on("session_tree", (_event, ctx: any) => restoreOwnedTasks(ctx));
   pi.on("agent_start", () => { pendingDeliveryPaused = false; });
   const deliverPendingAtBoundary = (event: { outcome: string }, ctx: any) => {
@@ -1322,12 +1283,11 @@ export function installHerdrSubagent(pi: PiLike, options: InstallOptions = {}): 
   pi.on("turn_end", deliverPendingAtBoundary);
   // Catch completions arriving after the last turn boundary.
   pi.on("agent_before_settle", deliverPendingAtBoundary);
-  pi.on("agent_settled", (event: any, ctx: any) => {
+  pi.on("agent_settled", (event: any) => {
     // A child may finish while another pre-settlement handler is awaiting.
     // Pi is idle here; no completed tool can subsequently claim an old queue item.
     if (event.aborted) pendingDeliveryPaused = true;
     if (!pendingDeliveryPaused) flushPendingResults();
-    automaticRetention(ctx);
   });
 
   pi.on("session_shutdown", (_event, ctx: any) => {

@@ -38,10 +38,11 @@ Once eligible for the configured number of days, cleanup removes the full Result
 
 The small `task.json` receipt remains, including ownership, status, and expiry time. This lets `subagent_close` remain idempotent and distinguishes an expired Result from an unknown Task. `subagent_wait` then returns the report saved on the current parent branch with an expiry notice. For oversized Results, that saved report may be truncated; the full report is no longer available after expiry. If the parent report is unavailable, wait reports that explicitly and does not rerun the child.
 
-Cleanup runs at session start and, at most once per day per parent process, when the agent settles. It is opportunistic, not a timer service. Successful automatic cleanup is quiet.
+Starting or settling a Pi session never runs a retention sweep. On the Arch workstation, chezmoi enables `pi-subagent-retention.timer`: once daily at 04:00 local time, with up to 15 minutes of jitter and catch-up after downtime, it starts a standalone Node process. No Pi session, Herdr tab, or model is involved. systemd runs only one instance of this service at a time and caps it at 512 MiB with no swap. The service uses the default agent store unless `PI_CODING_AGENT_DIR` is set in its environment. Other platforms can schedule the same CLI themselves (Node with native TypeScript support required).
 
-- `/subagent-prune` previews due Task IDs and counts without changing any files or starting retention clocks.
-- `/subagent-prune --apply` runs the same policy immediately, bypassing the daily throttle. It does not force young or protected Tasks to expire.
+- Check the schedule: `systemctl --user list-timers pi-subagent-retention.timer`. Check the last run: `journalctl --user -u pi-subagent-retention.service`.
+- Preview outside Pi: `node ~/.pi/agent/extensions/herdr-subagent/prune.mjs --dry-run`. To apply now under the service's limits: `systemctl --user start pi-subagent-retention.service`.
+- The explicit `/subagent-prune` (preview) and `/subagent-prune --apply` commands still work in Pi. A preview never starts retention clocks; an apply never forces young or protected Tasks to expire.
 
 Older records gain their parent transcript location when that parent is resumed. They receive a fresh retention window when first confirmed eligible. Historical child transcripts whose Task records were deleted by the old extension are not swept because ownership cannot be verified safely. Missing or unverifiable parent history also prevents cleanup.
 

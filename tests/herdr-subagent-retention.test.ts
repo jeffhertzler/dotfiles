@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { sweepSubagentRetention } from "../dot_pi/agent/extensions/herdr-subagent/retention.ts";
+import { readRetentionDays, sweepSubagentRetention } from "../dot_pi/agent/extensions/herdr-subagent/retention.ts";
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 5, 1);
@@ -51,6 +52,21 @@ function fixture(t: { after: (fn: () => void) => void }) {
   return { root, artifactRoot, sessionRoot, directory, folder, manifestFile, resultFile, stateFile,
     parentFile, childFile, manifest, header, owner, ack, writeParent, save, load, age, sweep };
 }
+
+test("reads retention days from the store, defaulting only for absent settings", (t) => {
+  const f = fixture(t);
+  const settings = join(f.artifactRoot, "retention.json");
+  assert.equal(readRetentionDays(f.artifactRoot), 30);
+  for (const days of [0, 7, Number.MAX_SAFE_INTEGER]) {
+    writeFileSync(settings, JSON.stringify({ retentionDays: days }));
+    assert.equal(readRetentionDays(f.artifactRoot), days);
+  }
+  for (const invalid of ["{", "null", "[]", "{}", '{"retentionDays":1,"other":1}',
+    ...[-1, 0.5, 2 ** 53, "2"].map((retentionDays) => JSON.stringify({ retentionDays }))]) {
+    writeFileSync(settings, invalid);
+    assert.throws(() => readRetentionDays(f.artifactRoot));
+  }
+});
 
 test("first observed persisted acknowledgement starts retention without trusting old manifest mtime", (t) => {
   const f = fixture(t);
@@ -182,6 +198,59 @@ test("the acknowledgement must descend from the owning entry, not a sibling bran
   assert.deepEqual(f.sweep(), { eligible: [], expired: [], warnings: [] });
   f.writeParent([f.owner, { type: "message", id: "middle", parentId: "owner" }, { ...f.ack, parentId: "middle" }]);
   assert.deepEqual(f.sweep(), { eligible: [ID], expired: [], warnings: [] });
+});
+
+test("indexes every acknowledgement for a Task, including one after a sibling's report", (t) => {
+  const f = fixture(t);
+  f.writeParent([f.owner, { ...f.ack, id: "other-branch", parentId: null }, f.ack]);
+  assert.deepEqual(f.sweep(), { eligible: [ID], expired: [], warnings: [] });
+});
+
+test("streamed parent records preserve split UTF-8 IDs and trailing whitespace", (t) => {
+  const f = fixture(t);
+  // The emoji in this header ID straddles the first 64 KiB chunk boundary.
+  const prefix = '{"type":"session","padding":"';
+  const middle = '","id":"';
+  const header = prefix + "a".repeat(65535 - prefix.length - middle.length) + middle + '🟢"}';
+  f.save({ parentSessionId: "🟢" });
+  const rows = [header, JSON.stringify(f.owner), JSON.stringify(f.ack)];
+  writeFileSync(f.parentFile, rows.join("\r\n") + "\u00a0\n \n");
+  assert.deepEqual(f.sweep(), { eligible: [ID], expired: [], warnings: [] });
+  for (const gap of ["\n \n", "\u00a0\n"]) {
+    writeFileSync(f.parentFile, rows.join(gap));
+    const report = f.sweep();
+    assert.deepEqual(report.eligible, []);
+    assert.equal(report.warnings.length, 1);
+  }
+});
+
+test("validates large parents with a heap smaller than even one transcript", (t) => {
+  const f = fixture(t);
+  const ids = [ID, "22222222-2222-4222-8222-222222222222"];
+  const payload = Buffer.alloc(256 * 1024, "a");
+  for (const id of ids) {
+    const dir = join(f.artifactRoot, id);
+    mkdirSync(dir, { recursive: true });
+    const parent = join(f.folder, `parent-${id}.jsonl`);
+    writeFileSync(join(dir, "task.json"), JSON.stringify({ ...f.manifest, id, agentSessionId: id,
+      parentSessionId: `owner-${id}`, parentSessionFile: parent, resultDirectory: dir,
+      resultFile: join(dir, "result.json"), stateFile: join(dir, "state.json"),
+    }));
+    writeFileSync(parent, JSON.stringify({ ...f.header, id: `owner-${id}` }) + "\n" + JSON.stringify(f.owner) + "\n");
+    for (let i = 0; i < 144; i++) {
+      appendFileSync(parent, `{"type":"message","id":"long-entry-identifier-${i}","parentId":"owner","payload":"`);
+      appendFileSync(parent, payload);
+      appendFileSync(parent, '"}\n');
+    }
+    appendFileSync(parent, JSON.stringify({ ...f.ack, details: { ...f.ack.details, id } }));
+  }
+  const module = new URL("../dot_pi/agent/extensions/herdr-subagent/retention.ts", import.meta.url).href;
+  const options = { artifactRoot: f.artifactRoot, sessionRoot: f.sessionRoot, now: NOW, retentionDays: 30, dryRun: true };
+  const child = spawnSync(process.execPath, ["--experimental-strip-types", "--max-old-space-size=32", "--input-type=module", "-e",
+    `import { sweepSubagentRetention } from ${JSON.stringify(module)}; console.log(JSON.stringify(sweepSubagentRetention(${JSON.stringify(options)})));`,
+  ], { cwd: f.root, encoding: "utf8" });
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), { eligible: ids, expired: [], warnings: [] });
 });
 
 test("null ownership accepts a rooted acknowledgement", (t) => {

@@ -1,9 +1,10 @@
 import {
-  closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync,
+  closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync,
   readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 export interface SubagentRetentionOptions {
   artifactRoot: string;
@@ -23,7 +24,22 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const DAY = 86_400_000;
 type Json = Record<string, any>;
-type ParentLog = { id: string; entries: Map<string, Json> };
+type ParentIndex = {
+  id: string;
+  links: Map<string, string | null>;
+  ackParents: Map<string, (string | null)[]>;
+};
+
+export function readRetentionDays(artifactRoot: string): number {
+  const path = join(artifactRoot, "retention.json");
+  if (!existsSync(path)) return 30;
+  const settings = JSON.parse(readFileSync(path, "utf8"));
+  if (!object(settings) || Object.keys(settings).some((key) => key !== "retentionDays") ||
+      !Number.isSafeInteger(settings.retentionDays) || settings.retentionDays < 0) {
+    throw new Error(`Invalid ${path}: expected { "retentionDays": a nonnegative integer }; 0 disables cleanup`);
+  }
+  return settings.retentionDays;
+}
 
 function object(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -84,23 +100,75 @@ function saveReceipt(path: string, receipt: Json): void {
   }
 }
 
-function readParent(path: string): ParentLog {
-  const lines = readText(path).trimEnd().split("\n");
-  const header = JSON.parse(lines.shift() ?? "");
+// Parsed IDs can be slices backed by a large message line. Detach only the
+// small strings that outlive this read, preserving arbitrary UTF-16 IDs.
+function detached(value: string): string {
+  return Buffer.from(value, "utf16le").toString("utf16le");
+}
+
+// Split each chunk, not the accumulated line: a large single entry stays linear
+// to read, and split UTF-8 characters survive the read boundary.
+function* utf8Lines(fd: number): Generator<string> {
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  const decoder = new StringDecoder("utf8");
+  let partial = "";
+  for (;;) {
+    const n = readSync(fd, buffer, 0, buffer.length, null);
+    if (n === 0) break;
+    const chunk = decoder.write(buffer.subarray(0, n));
+    let start = 0;
+    for (let end; (end = chunk.indexOf("\n", start)) !== -1; start = end + 1) {
+      yield partial + chunk.slice(start, end);
+      partial = "";
+    }
+    partial += chunk.slice(start);
+  }
+  yield partial + decoder.end();
+}
+
+// Match trimEnd() on the whole JSONL file. Blank lines and non-JSON trailing
+// whitespace are allowed at EOF only, never between entries.
+function* parentLines(fd: number, path: string): Generator<string> {
+  let tail = false;
+  for (const line of utf8Lines(fd)) {
+    const trimmed = line.trimEnd();
+    if (!trimmed) { tail = true; continue; }
+    if (tail) throw new Error(`Invalid parent session tree: ${path}`);
+    tail = /[^ \t\r]/.test(line.slice(trimmed.length));
+    yield trimmed;
+  }
+}
+
+function readParent(path: string): ParentIndex {
+  const fd = openFile(path);
+  try { return indexParent(path, parentLines(fd, path)); }
+  finally { closeSync(fd); }
+}
+
+function indexParent(path: string, lines: Generator<string>): ParentIndex {
+  const header = JSON.parse(lines.next().value ?? "");
   if (!object(header) || header.type !== "session" || typeof header.id !== "string") {
     throw new Error(`Invalid parent session header: ${path}`);
   }
-  const entries = new Map<string, Json>();
+  const links: ParentIndex["links"] = new Map();
+  const ackParents: ParentIndex["ackParents"] = new Map();
   for (const line of lines) {
     const entry = JSON.parse(line);
     if (!object(entry) || entry.type === "session" || typeof entry.type !== "string" ||
-        typeof entry.id !== "string" || !entry.id || entries.has(entry.id) ||
-        (entry.parentId !== null && (typeof entry.parentId !== "string" || !entries.has(entry.parentId)))) {
+        typeof entry.id !== "string" || !entry.id || links.has(entry.id) ||
+        (entry.parentId !== null && (typeof entry.parentId !== "string" || !links.has(entry.parentId)))) {
       throw new Error(`Invalid parent session tree: ${path}`);
     }
-    entries.set(entry.id, entry);
+    const parentId = entry.parentId === null ? null : detached(entry.parentId);
+    links.set(detached(entry.id), parentId);
+    const taskId = reportedTask(entry);
+    if (taskId !== undefined) {
+      const parents = ackParents.get(taskId);
+      if (parents) parents.push(parentId);
+      else ackParents.set(detached(taskId), [parentId]);
+    }
   }
-  return { id: header.id, entries };
+  return { id: detached(header.id), links, ackParents };
 }
 
 function hasReport(content: unknown): boolean {
@@ -109,20 +177,21 @@ function hasReport(content: unknown): boolean {
       part?.type === "text" && typeof part.text === "string" && part.text.trim().length > 0);
 }
 
-function acknowledged(parent: ParentLog, task: Json): boolean {
+function reportedTask(entry: Json): string | undefined {
+  const message = entry.message;
+  const report = entry.type === "custom_message" && entry.customType === "subagent_result" ? entry :
+    entry.type === "message" && message?.role === "toolResult" && message.toolName === "subagent_wait" &&
+      message.isError === false ? message : undefined;
+  const id = report?.details?.id;
+  if (typeof id === "string" && UUID.test(id) && TERMINAL.has(report.details.status) && hasReport(report.content)) return id;
+}
+
+function acknowledged(parent: ParentIndex, task: Json): boolean {
   if (parent.id !== task.parentSessionId) throw new Error("Parent session header does not match ownership");
-  for (const entry of parent.entries.values()) {
-    const message = entry.type === "message" ? entry.message : undefined;
-    const custom = entry.type === "custom_message" && entry.customType === "subagent_result" &&
-      entry.details?.id === task.id && TERMINAL.has(entry.details?.status) && hasReport(entry.content);
-    const waited = message?.role === "toolResult" && message.toolName === "subagent_wait" &&
-      message.isError === false && message.details?.id === task.id &&
-      TERMINAL.has(message.details?.status) && hasReport(message.content);
-    if (!custom && !waited) continue;
+  for (let ancestor of parent.ackParents.get(task.id) ?? []) {
     // readParent checked every link, including the path back to null.
-    let ancestor = entry.parentId;
     while (ancestor !== null && ancestor !== task.parentEntryId) {
-      ancestor = parent.entries.get(ancestor)!.parentId;
+      ancestor = parent.links.get(ancestor)!;
     }
     if (ancestor === task.parentEntryId) return true;
   }
@@ -194,7 +263,7 @@ export function sweepSubagentRetention(options: SubagentRetentionOptions): Subag
   const artifactRoot = resolve(options.artifactRoot);
   const sessionRoot = resolve(options.sessionRoot);
   const age = retentionDays * DAY;
-  const parents = new Map<string, ParentLog | Error>();
+  const parents = new Map<string, ParentIndex | Error>();
   try {
     if (!inspect(artifactRoot, "directory")) return result;
     const ids = readdirSync(artifactRoot).filter((id) => UUID.test(id)).sort();
@@ -230,7 +299,10 @@ export function sweepSubagentRetention(options: SubagentRetentionOptions): Subag
         let parent = parents.get(task.parentSessionFile);
         if (!parent) {
           try { parent = readParent(task.parentSessionFile); }
-          catch (error) { parent = error instanceof Error ? error : new Error(String(error)); }
+          catch (error) {
+            // JSON parse diagnostics can also contain slices of the input.
+            parent = new Error(detached(error instanceof Error ? error.message : String(error)));
+          }
           parents.set(task.parentSessionFile, parent);
         }
         if (parent instanceof Error) throw parent;

@@ -1,0 +1,9 @@
+{{- $profile := includeTemplate "profile" . | trim -}}
+{{- if eq $profile "arch" -}}
+#!/usr/bin/env bash
+set -euo pipefail
+# Service: {{ include "dot_config/private_systemd/private_user/pi-subagent-retention.service" | sha256sum }}
+# Timer: {{ include "dot_config/private_systemd/private_user/pi-subagent-retention.timer" | sha256sum }}
+systemctl --user daemon-reload
+systemctl --user enable --now pi-subagent-retention.timer
+{{- end }}

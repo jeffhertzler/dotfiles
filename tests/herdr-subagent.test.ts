@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -2212,6 +2213,8 @@ test("retention preview is read-only; expiry preserves late wait and idempotent 
   const prune = f.first.commands.get("subagent-prune");
   assert.ok(prune, "registers a human cleanup preview command");
   assert.equal(f.manifest().parentSessionFile, f.parentFile);
+  await prune.handler("--apply", f.ctx);
+  assert.equal(f.manifest().retentionEligibleAt, undefined, "a queued but unsaved report is not eligible");
   f.saveDelivery();
   const initial = readFileSync(join(f.directory, "task.json"), "utf8");
   await prune.handler("", f.ctx);
@@ -2244,23 +2247,34 @@ test("retention preview is read-only; expiry preserves late wait and idempotent 
   assert.equal(f.first.messages.length, 1);
 });
 
-test("automatic retention requires a persisted report, not a queued follow-up", async (t) => {
+test("startup and agent_settled do not scan session history or prune overdue artifacts", async (t) => {
   const f = await retentionIntegrationHarness(t);
-  await f.first.handlers.get("agent_settled")?.[0]({}, f.ctx);
-  assert.equal(f.manifest().retentionEligibleAt, undefined);
-  f.advance(40);
-  await f.first.handlers.get("agent_settled")?.[0]({}, f.ctx);
-  assert.ok(existsSync(f.resultFile));
-  assert.ok(existsSync(f.childFile));
   f.saveDelivery();
-  f.advance(1);
-  await f.first.handlers.get("agent_settled")?.[0]({}, f.ctx);
-  assert.equal(typeof f.manifest().retentionEligibleAt, "number");
-  f.advance(30);
-  await f.first.handlers.get("agent_settled")?.[0]({}, f.ctx);
-  assert.equal(existsSync(f.resultFile), false);
-  assert.equal(existsSync(f.childFile), false);
-  assert.deepEqual(f.notices, [], "automatic successful maintenance is quiet");
+  await f.first.commands.get("subagent-prune").handler("--apply", f.ctx);
+  await f.first.handlers.get("session_shutdown")![0]({}, f.ctx);
+  f.advance(31);
+
+  const resumed = createPiHarness();
+  installHerdrSubagent(resumed.pi as any, f.options);
+  t.after(async () => { await resumed.handlers.get("session_shutdown")![0]({}, f.ctx); });
+  // Restore may list Task receipts. Only a retention scan should enumerate the session store.
+  const listing = t.mock.method(fs, "readdirSync");
+  syncBuiltinESMExports();
+  t.after(() => { listing.mock.restore(); syncBuiltinESMExports(); });
+  const scannedSessions = () => listing.mock.calls.some(call => call.arguments[0] === f.options.sessionRoot);
+
+  for (const [event, payload] of [["session_start", { reason: "startup" }], ["agent_settled", { aborted: false }]] as const) {
+    f.advance(1); // A daily rate limit must not hide a sweep at either boundary.
+    for (const handler of resumed.handlers.get(event)!) await handler(payload, f.ctx);
+    assert.equal(scannedSessions(), false, `${event} scanned session history`);
+    assert.equal(f.manifest().expiredAt, undefined);
+    assert.ok(existsSync(f.childFile));
+    assert.ok(existsSync(f.resultFile));
+  }
+
+  await resumed.commands.get("subagent-prune").handler("", f.ctx);
+  assert.ok(scannedSessions(), "even a read-only retention scan is observable");
+  assert.match(f.notices.at(-1)!.text, new RegExp(f.id));
 });
 
 test("retention config disables cleanup and rejects malformed settings safely", async (t) => {
@@ -2285,7 +2299,7 @@ test("retention config disables cleanup and rejects malformed settings safely", 
   assert.equal(existsSync(f.resultFile), false);
 });
 
-test("resuming a legacy parent starts a fresh retention window rather than immediately deleting history", async (t) => {
+test("startup restores legacy ownership without starting the retention window", async (t) => {
   const f = await retentionIntegrationHarness(t);
   f.saveDelivery();
   const old = f.manifest();
@@ -2298,6 +2312,8 @@ test("resuming a legacy parent starts a fresh retention window rather than immed
   await resumed.handlers.get("session_start")?.[0]({}, f.ctx);
   t.after(async () => { await resumed.handlers.get("session_shutdown")?.[0]({}, f.ctx); });
   assert.equal(f.manifest().parentSessionFile, f.parentFile);
+  assert.equal(f.manifest().retentionEligibleAt, undefined);
+  await resumed.commands.get("subagent-prune").handler("--apply", f.ctx);
   assert.equal(f.manifest().retentionEligibleAt, f.options.now());
   assert.equal(f.manifest().expiredAt, undefined);
   assert.ok(existsSync(f.childFile));
