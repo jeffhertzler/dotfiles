@@ -16,14 +16,18 @@ All jobs currently run in:
 - Herdr session: `default`
 - Herdr workspace: `Scheduled`
 - Destination: a new unfocused tab for every occurrence
-- Pi context: a fresh interactive Pi process and session for every occurrence
-- Environment marker: `PI_SCHEDULED_JOB=1` in the tab and Pi process
+- Harness: a fresh interactive Pi-Bolt process and session for every occurrence
+- Environment: `PI_SCHEDULED_JOB=1` and `PI_HERDR_HARNESS=pi-bolt` in the tab and agent process
 
 Do not configure another Herdr session, workspace, or topology. Do not close old
 job tabs, workspaces, or Pi processes automatically. The user inspects and
 closes them manually; retention automation is intentionally deferred. The
-marker identifies scheduled shells but does not currently suppress or alter any
-shell startup configuration.
+`PI_SCHEDULED_JOB` marker identifies scheduled shells. The managed Bash/Zsh
+router uses `PI_HERDR_HARNESS` to make Herdr's normal `agent start --kind pi`
+launch Pi-Bolt with `--herdr-pi`, preserving managed readiness, prompting and
+session restoration. Ordinary unmarked `pi` commands still run stock Pi.
+Use `pi-bolt` for explicit harness maintenance commands in these jobs; provider,
+model, thinking level, schedules and private prompts remain independently configured.
 
 ## Private and managed locations
 
@@ -46,6 +50,8 @@ Resolve the managed source root with `chezmoi source-path`. Mechanism source is:
 
 ```text
 <source-root>/dot_local/bin/executable_pi-job
+<source-root>/dot_config/shell/pi.sh
+<source-root>/dot_config/shell/common.sh.tmpl
 <source-root>/dot_local/bin/executable_herdr-service-supervisor
 <source-root>/dot_config/private_systemd/private_user/herdr.service
 <source-root>/dot_config/private_systemd/private_user/pi-job@.service
@@ -119,11 +125,11 @@ runner rather than the agent:
 }
 ```
 
-A staged job retains one Pi agent across every prompt step. An `exec` step:
+A staged job retains one Pi-Bolt agent across every prompt step. An `exec` step:
 
 - runs directly in the runner with no shell interpolation;
 - uses the job's `cwd`;
-- removes inherited `HERDR_*` pane and session variables;
+- removes inherited Herdr pane/session context and `PI_HERDR_HARNESS`;
 - defaults to the job timeout and stops the workflow on failure;
 - may continue after failure only with `continueOnError: true`;
 - captures the final 16 KiB of combined output and prepends the exit status and

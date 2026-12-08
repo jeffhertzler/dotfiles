@@ -18,7 +18,7 @@ Usage:
   pi-job list
 
 Job definitions live in ~/.config/pi-jobs/jobs/ and are intentionally not
-managed by chezmoi. Every run opens a new Pi tab in the Scheduled workspace of
+managed by chezmoi. Every run opens a new Pi-Bolt tab in the Scheduled workspace of
 the default Herdr session. `install` validates and enables the local timer.
 EOF
 }
@@ -257,7 +257,7 @@ create_destination() {
   local name=$1 cwd=$2 topology=$3 session=$4 run_label=$5 config=$6
   local response workspace_label list count workspace_id tab_id
   if [[ $topology == workspace ]]; then
-    response=$(herdr --session "$session" workspace create --cwd "$cwd" --label "$run_label" --env PI_SCHEDULED_JOB=1 --no-focus)
+    response=$(herdr --session "$session" workspace create --cwd "$cwd" --label "$run_label" --env PI_SCHEDULED_JOB=1 --env PI_HERDR_HARNESS=pi-bolt --no-focus)
     jq -er '.result.root_pane.pane_id' <<<"$response"
     return
   fi
@@ -267,12 +267,12 @@ create_destination() {
   count=$(jq --arg label "$workspace_label" '[.result.workspaces[] | select(.label == $label)] | length' <<<"$list")
   (( count <= 1 )) || fail "more than one Herdr workspace is labeled $workspace_label"
   if (( count == 0 )); then
-    response=$(herdr --session "$session" workspace create --cwd "$cwd" --label "$workspace_label" --env PI_SCHEDULED_JOB=1 --no-focus)
+    response=$(herdr --session "$session" workspace create --cwd "$cwd" --label "$workspace_label" --env PI_SCHEDULED_JOB=1 --env PI_HERDR_HARNESS=pi-bolt --no-focus)
     tab_id=$(jq -er '.result.tab.tab_id' <<<"$response")
     herdr --session "$session" tab rename "$tab_id" "$run_label" >/dev/null
   else
     workspace_id=$(jq -er --arg label "$workspace_label" '.result.workspaces[] | select(.label == $label) | .workspace_id' <<<"$list")
-    response=$(herdr --session "$session" tab create --workspace "$workspace_id" --cwd "$cwd" --label "$run_label" --env PI_SCHEDULED_JOB=1 --no-focus)
+    response=$(herdr --session "$session" tab create --workspace "$workspace_id" --cwd "$cwd" --label "$run_label" --env PI_SCHEDULED_JOB=1 --env PI_HERDR_HARNESS=pi-bolt --no-focus)
   fi
   jq -er '.result.root_pane.pane_id' <<<"$response"
 }
@@ -337,6 +337,9 @@ run_job() {
 
   require_command herdr
   require_command timeout
+  require_command pi-bolt
+  [[ -r "$config_home/shell/pi.sh" ]] ||
+    fail "Pi-Bolt jobs require the managed shell router: $config_home/shell/pi.sh"
   ensure_herdr "$session"
   tab_label=$(jq -r --arg fallback "${name:0:12}" '.tabLabel // $fallback' "$config")
   run_label="$tab_label $(date '+%m-%d')"
@@ -398,7 +401,7 @@ run_job() {
       set +e
       (
         cd "$cwd"
-        unset HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID
+        unset HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID PI_HERDR_HARNESS
         timeout --signal=TERM --kill-after=10s "$exec_timeout_seconds" "${exec_argv[@]}"
       ) >"$output_file" 2>&1
       exec_status=$?
