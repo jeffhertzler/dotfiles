@@ -1,7 +1,7 @@
 {
   "lastChangelogVersion": "1.4.0",
   "defaultProvider": "openai-codex-personal",
-  "defaultModel": "gpt-6-astra",
+  "defaultModel": "gpt-6.3-astra",
   "defaultThinkingLevel": "high",
   "hideThinkingBlock": false,
   "warnings": {
