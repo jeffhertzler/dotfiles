@@ -17,5 +17,8 @@ build-essential
 libsqlite3-dev
 sqlite3
 
+# Marksman Markdown language server runtime
+libicu78
+
 # Secret bootstrap
 1password-cli
