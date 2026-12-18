@@ -23,6 +23,12 @@ platforms remain denied by default.
   `.wsl.zsh`, `.mac.zsh`, or `.arch.zsh` profile overlay.
 - Native Windows manages `.bash_profile` and `.bashrc` for Git Bash.
 
+For Rex on Windows, keep WSL as the default and add Git Bash as a local
+shell with `"C:\Program Files\Git\bin\bash.exe" --login -i`. In either shell,
+`h` starts Herdr locally. The existing `hatw` and `hatv` helpers connect through
+Herdr to the work and vimme sessions on `archt`. Inside a Rex pane, WSL
+exposes `rex.exe` as `rex` when no native CLI is available.
+
 Machine-local SSH configuration and credentials are intentionally not managed.
 
 ## Package bootstrap
@@ -53,12 +59,12 @@ Use `tsx --test tests/*.test.ts` to run the complete TypeScript test suite.
 This is the authoritative runner; do not substitute `bun test` or plain
 `node --test` for these files.
 
-The managed Atuin extension is an exact snapshot of `atuin hook install pi`, not
-locally customized. Its test generates the extension from the installed Atuin
-release and compares it byte-for-byte, while `dotfiles-doctor` performs the same
-check against the deployed extension. When Atuin changes its bundled extension,
-regenerate the snapshot in a temporary home and review the diff before applying
-it through chezmoi.
+The managed Pi extension comes from `atuin setup --only --agent-history --agents pi`
+with the installer-specific executable path replaced by `atuin`. On Unix and
+WSL, the test and doctor generate the hook in a temporary home and compare it
+with the managed snapshot. Native Windows Atuin can write to the real profile
+even with a temporary home. The Windows doctor checks the deployed file against
+Chezmoi, and the generation test runs only on Unix and WSL.
 
 ## Git layout
 

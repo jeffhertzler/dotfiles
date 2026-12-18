@@ -24,10 +24,11 @@ showing an always-run script.
 
 ## Agent integrations
 
-Every profile installs the Herdr integrations for Pi, Claude, Codex, OpenCode,
-and Cursor. Installation is idempotent and updates an older generated hook or
-extension in place. `dotfiles-doctor` requires every declared integration to be
-installed and current, while ignoring undeclared integrations.
+Chezmoi installs Herdr integrations for Pi, Claude, Codex, OpenCode, and Cursor.
+Windows and WSL skip an integration when the corresponding executable is
+missing from PATH. On those profiles, `dotfiles-doctor` reports a missing hook
+as optional only while the executable is absent. It still flags outdated hooks.
+Installation is idempotent and updates older hooks and extensions in place.
 
 Herdr owns the generated integration files because their formats and versions
 follow the installed Herdr release. Removing an integration remains an explicit

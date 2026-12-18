@@ -10,12 +10,17 @@ if ! command -v herdr >/dev/null 2>&1; then
   exit 1
 fi
 
-{{ range .herdrIntegrations -}}
-integration={{ . | quote }}
-echo "Installing or updating Herdr integration $integration"
-herdr integration install "$integration"
+for integration in{{ range .herdrIntegrations }} {{ . | quote }}{{ end }}; do
+{{- if eq $profile "wsl" }}
+  if ! command -v "$integration" >/dev/null 2>&1; then
+    echo "Skipping Herdr integration $integration because its executable is not installed"
+    continue
+  fi
+{{- end }}
+  echo "Installing or updating Herdr integration $integration"
+  herdr integration install "$integration"
+done
 
-{{ end -}}
 {{ range .herdrPlugins -}}
 plugin_id={{ .id | quote }}
 plugin_source={{ .source | quote }}

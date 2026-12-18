@@ -34,10 +34,16 @@ function createHarness() {
 }
 
 test("managed extension matches Atuin with a portable executable path", (t) => {
+	if (process.platform === "win32") {
+		t.skip("Native Atuin can write to the real Windows profile. Run this check in WSL.");
+		return;
+	}
 	const home = mkdtempSync(join(tmpdir(), "atuin-pi-extension-test-"));
 	t.after(() => rmSync(home, { recursive: true, force: true }));
 
-	const result = spawnSync("atuin", ["setup", "--only", "--agent-history", "--agents", "pi"], {
+	const mise = spawnSync("mise", ["which", "atuin"], { encoding: "utf8" });
+	const atuin = mise.status === 0 ? mise.stdout.trim() : "atuin";
+	const result = spawnSync(atuin, ["setup", "--only", "--agent-history", "--agents", "pi"], {
 		encoding: "utf8",
 		env: { ...process.env, HOME: home, USERPROFILE: home },
 	});

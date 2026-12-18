@@ -264,11 +264,21 @@ if [[ $profile == arch ]]; then
 fi
 
 section 'Atuin integration'
-atuin_hook_home=$(mktemp -d "${TMPDIR:-/tmp}/atuin-pi-hook.XXXXXX")
-atuin_hook_output=$(HOME="$atuin_hook_home" USERPROFILE="$atuin_hook_home" atuin setup --only --agent-history --agents pi 2>&1)
+atuin_managed_extension=$HOME/.pi/agent/extensions/atuin.ts
+{{ if eq $profile "windows" -}}
+# Native Atuin can write to the real Windows profile despite HOME and USERPROFILE.
+if chezmoi verify "$atuin_managed_extension"; then
+  pass 'Managed pi extension matches Chezmoi (check the bundled extension in WSL)'
+else
+  fail 'Managed Atuin pi extension is missing or differs from Chezmoi'
+fi
+{{ else -}}
+# Resolve the executable before changing HOME so Mise retains its config and trust state.
+atuin_bin=$(mise which atuin 2>/dev/null || command -v atuin)
+atuin_hook_home=$(mktemp -d "${TMPDIR:-/tmp}/atuin-pi-hook.XXXXXX") || exit 1
+atuin_hook_output=$(HOME="$atuin_hook_home" USERPROFILE="$atuin_hook_home" "$atuin_bin" setup --only --agent-history --agents pi 2>&1)
 atuin_hook_code=$?
 atuin_generated_extension=$atuin_hook_home/.pi/agent/extensions/atuin.ts
-atuin_managed_extension=$HOME/.pi/agent/extensions/atuin.ts
 # The shared snapshot uses PATH instead of upstream's installer-machine path.
 if [[ -f $atuin_generated_extension ]]; then
   node - "$atuin_generated_extension" <<'NODE'
@@ -294,6 +304,7 @@ else
   info "Regenerate it with: HOME=<temporary-directory> atuin setup --only --agent-history --agents pi"
 fi
 rm -rf "$atuin_hook_home"
+{{ end }}
 
 section 'Git and GitHub policy'
 git_protocol=$(gh config get git_protocol 2>/dev/null | first_line)
@@ -412,7 +423,13 @@ else
     case $integration_line in
       "$integration: current "*) pass "$integration integration is current" ;;
       "$integration: outdated "*) fail "$integration integration needs an update" ;;
-      "$integration: not installed"*) fail "$integration integration is not installed" ;;
+      "$integration: not installed"*)
+        if [[ $profile == windows || $profile == wsl ]] && ! command -v "$integration" >/dev/null 2>&1; then
+          optional "$integration integration skipped (executable not on PATH)"
+        else
+          fail "$integration integration is not installed"
+        fi
+        ;;
       *) fail "$integration integration returned unexpected status: ${integration_line:-missing}" ;;
     esac
   done
