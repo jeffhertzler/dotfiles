@@ -31,6 +31,17 @@ exposes `rex.exe` as `rex` when no native CLI is available.
 
 Machine-local SSH configuration and credentials are intentionally not managed.
 
+## SSH and tunnels
+
+Keep host aliases, pins, and device keys local. Normal applies exclude the
+legacy RSA bootstrap; `CHEZMOI_INCLUDE_SECRETS=1` still opts into that legacy
+key, not the current device identities.
+
+On WSL and macOS, `tunnel up` uses the local `~/.ssh/lan-host.sh arch` check
+to select LAN or Tailscale at startup. Rerun it after changing networks, or
+force `tunnel up lan` / `tunnel up tailscale`. The `arch-tunnel-*` aliases
+and their port lists belong in the machine's SSH config.
+
 ## Package bootstrap
 
 The deliberately small native package manifests live in

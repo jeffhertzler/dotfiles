@@ -5,17 +5,18 @@
 set -u
 
 readonly service_prefix="arch-tunnel"
-readonly default_route="tailscale"
+readonly default_route="auto"
 
 usage() {
   cat <<'EOF'
 Usage:
-  tunnel up [tailscale|lan]
+  tunnel up [auto|tailscale|lan]
   tunnel down
   tunnel status
 
-The default route for `tunnel up` is tailscale. Starting one route stops the
-other first because both routes bind the same local ports.
+By default, use LAN if Arch's SSH host key matches, otherwise Tailscale.
+Run tunnel up again to reselect after a network change. Only one route
+can own the forwarded ports at a time.
 EOF
 }
 
@@ -44,6 +45,14 @@ route_status() {
 case "${1:-status}" in
   up)
     route="${2:-$default_route}"
+    if [[ "$route" == auto ]]; then
+      # Use the same one-second, pinned LAN check as ssh arch.
+      if /bin/sh "$HOME/.ssh/lan-host.sh" arch; then
+        route=lan
+      else
+        route=tailscale
+      fi
+    fi
     validate_route "$route" || exit $?
 
     for other in tailscale lan; do
@@ -91,17 +100,18 @@ esac
 
 set -u
 
-readonly default_route="tailscale"
+readonly default_route="auto"
 
 usage() {
   cat <<'EOF'
 Usage:
-  tunnel up [tailscale|lan|remote]
+  tunnel up [auto|tailscale|lan|remote]
   tunnel down
   tunnel status
 
-The default route for `tunnel up` is tailscale. Starting one route stops the
-others first because all routes bind the same local ports.
+By default, use LAN if Arch's SSH host key matches, otherwise Tailscale.
+Run tunnel up again to reselect after a network change. Only one route
+can own the forwarded ports at a time.
 EOF
 }
 
@@ -156,6 +166,14 @@ stop_route() {
 case "${1:-status}" in
   up)
     route="${2:-$default_route}"
+    if [[ "$route" == auto ]]; then
+      # Use the same one-second, pinned LAN check as ssh arch.
+      if /bin/sh "$HOME/.ssh/lan-host.sh" arch; then
+        route=lan
+      else
+        route=tailscale
+      fi
+    fi
     validate_route "$route" || exit $?
 
     for other in tailscale lan remote; do
