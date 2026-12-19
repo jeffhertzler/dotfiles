@@ -33,9 +33,8 @@ Machine-local SSH configuration and credentials are intentionally not managed.
 
 ## SSH and tunnels
 
-Keep host aliases, pins, and device keys local. Normal applies exclude the
-legacy RSA bootstrap; `CHEZMOI_INCLUDE_SECRETS=1` still opts into that legacy
-key, not the current device identities.
+Keep host aliases, pins, and device keys local. Provision SSH keys separately;
+`CHEZMOI_INCLUDE_SECRETS=1` does not install keys or manage `~/.ssh`.
 
 On WSL and macOS, `tunnel up` uses the local `~/.ssh/lan-host.sh arch` check
 to select LAN or Tailscale at startup. Rerun it after changing networks, or

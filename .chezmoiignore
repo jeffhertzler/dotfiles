@@ -17,10 +17,11 @@ tests
 .config/systemd/user/timers.target.wants/pi-subagent-retention.timer
 .config/systemd/user/default.target.wants/herdr.service
 
+# SSH identities and configuration are always machine-local.
+.ssh
+
 {{- if ne (env "CHEZMOI_INCLUDE_SECRETS") "1" }}
 .private.zsh
-.ssh/id_rsa
-.ssh/id_rsa.pub
 {{- end }}
 
 # Generic Linux and unknown platforms are not supported profiles yet.
