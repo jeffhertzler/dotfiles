@@ -31,6 +31,39 @@ exposes `rex.exe` as `rex` when no native CLI is available.
 
 Machine-local SSH configuration and credentials are intentionally not managed.
 
+## Steam Controller on Windows
+
+The optional [timeout helper](dot_local/bin/steam-controller-timeout.py)
+checks the first wireless slot of a selected Steam Controller Puck when Steam
+connects a controller or switches into or out of Lizard Mode. It repairs a
+15-minute reset using the active account's saved idle timeout. For Never it
+needs to observe Steam's device value first. It skips missing or ambiguous
+preferences and other device durations.
+
+Chezmoi deploys the script on Windows. Startup is opt-in per PC. With the
+puck plugged in, run the following once in PowerShell with uv installed.
+
+```powershell
+$root = Join-Path $env:LOCALAPPDATA SteamControllerTimeout
+uv venv --managed-python --python 3.12 "$root\venv"
+uv pip install --python "$root\venv\Scripts\python.exe" hidapi==0.16.0
+$serial = & "$root\venv\Scripts\python.exe" -c "import hid; [p] = [d for d in hid.enumerate(0x28de, 0x1304) if d['interface_number'] == 2 and d['usage_page'] == 65280 and d['usage'] == 1]; print(p['serial_number'])"
+if ($LASTEXITCODE -or $serial -notmatch '^[0-9A-Za-z]+$') { throw 'Connect a single Steam Controller Puck' }
+$steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath
+$path = Join-Path ([Environment]::GetFolderPath('Startup')) 'Steam Controller Timeout.lnk'
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+$link.TargetPath = "$root\venv\Scripts\pythonw.exe"
+$link.WorkingDirectory = $root
+$link.Arguments = '-B "' + $HOME + '\.local\bin\steam-controller-timeout.py" --steam "' + $steam + '" --puck ' + $serial
+$link.Save()
+Start-Process -FilePath $path -WindowStyle Hidden
+```
+
+Check `%LOCALAPPDATA%\SteamControllerTimeout\watch.log` for the saved
+preference, timer readback and worker PID. To disable the helper, remove
+`Steam Controller Timeout.lnk` from `shell:startup` and sign out. To pick up
+script changes, sign out and back in.
+
 ## SSH and tunnels
 
 Keep host aliases, pins, and device keys local. Provision SSH keys separately;

@@ -39,6 +39,7 @@ tests
 {{- else }}
 .bash_profile
 .bashrc
+.local/bin/steam-controller-timeout.py
 {{- end }}
 
 # Each Unix profile receives only its own overlay.
