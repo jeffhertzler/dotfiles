@@ -1,0 +1,244 @@
+#!/usr/bin/python3
+"""Herdr popup viewer for a persistent shell owned by the originating tab."""
+
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import subprocess
+import sys
+import termios
+import time
+import tty
+from contextlib import contextmanager
+
+
+SESSION = "dotfiles-scratch"
+HERDR = os.environ.get("HERDR_BIN_PATH", "herdr")
+OWNER = os.environ.get("HERDR_SOCKET_PATH", "")
+# Tab IDs are local to a Herdr server, not globally unique.
+SCOPE = hashlib.sha256(os.fsencode(OWNER)).hexdigest()[:16]
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "herdr-scratch"
+BACKEND = [HERDR, "--session", SESSION]
+CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
+
+
+def connect(path):
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(3)
+    client.connect(path)
+    return client
+
+
+def request(client, method, **params):
+    data = {"id": "scratch", "method": method, "params": params}
+    client.sendall(json.dumps(data).encode() + b"\n")
+    with client.makefile("rb") as stream:
+        response = json.loads(stream.readline())
+    if "error" in response:
+        error = response["error"]
+        if (method, error["code"]) in (("tab.get", "tab_not_found"), ("pane.get", "pane_not_found")):
+            return None
+        raise RuntimeError(error["message"])
+    return response["result"]
+
+
+def api(path, method, **params):
+    with connect(path) as client:
+        return request(client, method, **params)
+
+
+def detached(argv, **kwargs):
+    return subprocess.Popen(argv, cwd=Path.home(), start_new_session=True,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, **kwargs)
+
+
+def backing_socket():
+    status = json.loads(subprocess.check_output(
+        [*BACKEND, "status", "server", "--json"], env=CLEAN_ENV, timeout=5))
+    path = status["socket"]
+    if path == OWNER:
+        raise RuntimeError("Cannot nest a scratch shell inside the scratch session")
+    if not status["running"]:
+        server = detached([*BACKEND, "server"], env=CLEAN_ENV)
+        for _ in range(100):
+            try:
+                api(path, "workspace.list")
+                return path
+            except (FileNotFoundError, ConnectionRefusedError):
+                if server.poll() is not None:
+                    break
+                time.sleep(0.05)
+        raise RuntimeError(f"Could not start Herdr session {SESSION}")
+    return path
+
+
+@contextmanager
+def bindings():
+    # Serialize first launch across sessions and cleanup against reattachment.
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = STATE / f"{SCOPE}.json"
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        records = json.loads(path.read_text()) if path.exists() else {}
+        previous = records.copy()
+        yield records
+        if records != previous:
+            temp = path.with_suffix(".tmp")
+            temp.write_text(json.dumps(records))
+            temp.replace(path)
+
+
+def matches(path, record):
+    result = api(path, "pane.get", pane_id=record["pane_id"])
+    return result and result["pane"]["terminal_id"] == record["terminal_id"]
+
+
+def reconcile(path, lock_fd):
+    with bindings() as records:
+        for tab, record in list(records.items()):
+            if api(OWNER, "tab.get", tab_id=tab) is not None:
+                if not matches(path, record):
+                    del records[tab]
+                continue
+            # Close only the exact terminal we created, never a whole workspace.
+            if matches(path, record):
+                api(path, "pane.close", pane_id=record["pane_id"])
+            del records[tab]
+        if not records:
+            # Let the next opener start a watcher before releasing the state lock.
+            os.close(lock_fd)
+        return bool(records)
+
+
+def watch(path, lock_fd):
+    # One sleeping watcher per source server. Subscribe before checking for
+    # missed closes, including workspace removal and last-pane exits.
+    last_check = time.monotonic()
+    while True:
+        try:
+            with connect(OWNER) as events:
+                request(events, "events.subscribe", subscriptions=[
+                    {"type": "tab.closed"}, {"type": "workspace.closed"}, {"type": "pane.closed"}])
+                while reconcile(path, lock_fd):
+                    last_check = time.monotonic()
+                    if select.select([events], [], [], 60)[0] and not events.recv(65536):
+                        raise ConnectionError("Herdr disconnected")
+                return
+        except (OSError, ValueError, RuntimeError):
+            # A missing socket (e.g. during handoff) isn't proof of a closed tab.
+            # After extended downtime the next toggle will restart the watcher.
+            if not STATE.exists() or time.monotonic() - last_check > 180:
+                return
+            time.sleep(5)
+
+
+def open_shell(tab):
+    with bindings() as records:
+        if api(OWNER, "tab.get", tab_id=tab) is None:
+            raise RuntimeError("The originating tab has closed")
+        path = backing_socket()
+        if tab not in records or not matches(path, records[tab]):
+            cwd = os.environ.get("HERDR_ACTIVE_PANE_CWD") or os.getcwd()
+            name = os.environ.get("HERDR_SESSION") or "default"
+            pane = api(path, "workspace.create", label=f"scratch:{name}:{tab}",
+                       cwd=cwd, focus=False)["root_pane"]
+            records[tab] = {k: pane[k] for k in ("pane_id", "terminal_id")}
+        with (STATE / f"{SCOPE}.watch").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                detached([sys.executable, __file__, "--watch", path, str(lock.fileno())],
+                         pass_fds=(lock.fileno(),))
+        return records[tab]["terminal_id"]
+
+
+def keyboard(data, prefix):
+    """Accept Ctrl+A t and Ctrl+A p t across reads; double Ctrl+A sends one."""
+    output = bytearray()
+    for key in data:
+        if prefix and key == ord("t"):
+            return output, b"", True
+        if prefix == b"\x01" and key == ord("p"):
+            prefix = b"\x01p"
+            continue
+        if key == 1 and prefix != b"\x01":
+            output.extend(prefix)
+            prefix = b"\x01"
+            continue
+        if key != 1:
+            output.extend(prefix)
+        prefix = b""
+        output.append(key)
+    return output, prefix, not data
+
+
+def view(terminal):
+    # Herdr sends the entire keyboard to the modal popup. Use its native
+    # control stream so the same prefix+t can detach even during a foreground job.
+    size = os.get_terminal_size()
+    command = [*BACKEND, "terminal", "session", "control", terminal,
+               "--cols", str(size.columns), "--rows", str(size.lines)]
+    with subprocess.Popen(command, env=CLEAN_ENV, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as client:
+        def send(kind, **fields):
+            client.stdin.write(json.dumps({"type": f"terminal.{kind}", **fields}).encode() + b"\n")
+            client.stdin.flush()
+
+        saved = tty.setraw(0, termios.TCSANOW)
+        prefix = b""
+        frames = b""
+        try:
+            while True:
+                ready, _, _ = select.select([0, client.stdout], [], [], 0.25)
+                current = os.get_terminal_size()
+                if current != size:
+                    size = current
+                    send("resize", cols=size.columns, rows=size.lines)
+                if client.stdout in ready:
+                    chunk = os.read(client.stdout.fileno(), 65536)
+                    if not chunk:
+                        if client.wait():
+                            raise RuntimeError("Herdr could not attach to the scratch terminal")
+                        return
+                    *lines, frames = (frames + chunk).split(b"\n")
+                    for line in lines:
+                        frame = json.loads(line)
+                        if frame["type"] == "terminal.frame":
+                            sys.stdout.buffer.write(base64.b64decode(frame["bytes"]))
+                    sys.stdout.buffer.flush()
+                if 0 in ready:
+                    data, prefix, hide = keyboard(os.read(0, 4096), prefix)
+                    if data:
+                        send("input", bytes=base64.b64encode(data).decode())
+                    if hide:
+                        send("release")
+                        return
+        finally:
+            termios.tcsetattr(0, termios.TCSANOW, saved)
+            client.stdin.close()
+            try:
+                client.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                client.terminate()
+
+
+if __name__ == "__main__":
+    if not OWNER or not os.environ.get("HERDR_ACTIVE_TAB_ID"):
+        sys.exit("Open scratch from a Herdr popup binding")
+    if sys.argv[1:] and sys.argv[1] == "--watch":
+        watch(sys.argv[2], int(sys.argv[3]))
+    else:
+        try:
+            view(open_shell(os.environ["HERDR_ACTIVE_TAB_ID"]))
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"Scratch: {exc}", file=sys.stderr)
+            input("Press Enter to close…")
+            sys.exit(1)

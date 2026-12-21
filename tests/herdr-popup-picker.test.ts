@@ -7,6 +7,39 @@ import test from "node:test";
 
 const picker = resolve("dot_local/bin/executable_herdr-popup-picker");
 
+test("p selects Processes and t selects Terminal outside search", () => {
+  for (const [key, id] of [["p", "processes"], ["t", "terminal"]]) {
+    for (const prompt of ["Launcher › ", "Search › "]) {
+      const result = spawnSync("bash", [picker, "--fzf-action", "shortcut", key], {
+        encoding: "utf8",
+        env: { ...process.env, FZF_PROMPT: prompt },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      if (prompt === "Launcher › ") {
+        assert.ok(result.stdout.trim().endsWith(`--choose ${id})`), result.stdout);
+      } else {
+        assert.equal(result.stdout.trim(), `put(${key})`);
+      }
+    }
+  }
+});
+
+test("without the scratch helper, Terminal starts the user shell in the active pane directory", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "herdr-popup-terminal-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const worktree = join(root, "active worktree");
+  mkdirSync(worktree);
+  const shell = join(root, "test shell");
+  writeFileSync(shell, '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\npwd -P\n', { mode: 0o755 });
+  const result = spawnSync("bash", [picker, "--run", "terminal"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, HOME: root, SHELL: shell, HERDR_ACTIVE_PANE_CWD: worktree },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), `-i\n${worktree}`);
+});
+
 test("lazygit starts in the active pane directory", (t) => {
   const root = mkdtempSync(join(tmpdir(), "herdr-popup-picker-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

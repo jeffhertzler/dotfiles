@@ -111,6 +111,16 @@ description = "open popup launcher"
 width = "90%"
 height = "90%"
 
+{{ if eq $profile "arch" -}}
+[[keys.command]]
+key = "prefix+t"
+type = "popup"
+command = 'exec ~/.local/bin/herdr-scratch'
+description = "toggle persistent terminal for this tab"
+width = "80%"
+height = "80%"
+
+{{ end -}}
 [[keys.command]]
 key = "prefix+space"
 type = "shell"

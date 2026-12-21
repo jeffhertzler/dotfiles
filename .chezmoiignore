@@ -57,6 +57,7 @@ tests
 {{- if ne $profile "arch" }}
 .config/tmux
 .config/workmux
+.local/bin/herdr-scratch
 .local/bin/tmux-lazygit-popup
 .local/bin/tmux-nvim-server
 .local/bin/tmux-preview-update

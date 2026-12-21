@@ -23,14 +23,21 @@ if [[ $(locale charmap 2>/dev/null || true) != UTF-8 ]]; then
   export LC_ALL=C.UTF-8
 fi
 
-root_ids=(docker jira processes workmux files git-menu)
+terminal_command=("${SHELL:-bash}" -i)
+terminal_description='Open an interactive shell in the active pane directory.'
+if [[ -n ${HERDR_ACTIVE_TAB_ID:-} && -n ${HERDR_SOCKET_PATH:-} && -x $HOME/.local/bin/herdr-scratch ]]; then
+  terminal_command=("$HOME/.local/bin/herdr-scratch")
+  terminal_description='Resume this tab’s scratch shell. Hide with Ctrl+A t or Ctrl+A p t.'
+fi
+root_ids=(docker jira processes terminal workmux files git-menu)
 git_ids=(github-dashboard git github-news)
-all_ids=(docker jira processes workmux files github-dashboard git github-news)
+all_ids=(docker jira processes terminal workmux files github-dashboard git github-news)
 
 declare -A title=(
   [docker]='Docker'
   [jira]='Jira'
   [processes]='Processes'
+  [terminal]='Terminal'
   [workmux]='Workmux dashboard'
   [files]='Files'
   [git-menu]='Git and GitHub'
@@ -42,6 +49,7 @@ declare -A category=(
   [docker]='Development'
   [jira]='Development'
   [processes]='System'
+  [terminal]='System'
   [workmux]='Workspace'
   [files]='Files'
   [git-menu]='Git and GitHub'
@@ -52,7 +60,8 @@ declare -A category=(
 declare -A shortcut=(
   [docker]='d'
   [jira]='j'
-  [processes]='t'
+  [processes]='p'
+  [terminal]='t'
   [workmux]='w'
   [files]='y'
   [git-menu]='g'
@@ -64,6 +73,7 @@ declare -A icon=(
   [docker]='󰡨'
   [jira]='󰌃'
   [processes]='󰍛'
+  [terminal]=''
   [workmux]=''
   [files]='󰉋'
   [git-menu]='󰊢'
@@ -75,6 +85,7 @@ declare -A description=(
   [docker]='Inspect containers, images, volumes, and Compose services.'
   [jira]='Browse and update Jira issues from the terminal.'
   [processes]='Monitor processes, CPU, memory, disks, and network activity.'
+  [terminal]="$terminal_description"
   [workmux]='Open the dashboard for worktrees managed by Workmux.'
   [files]='Browse files and open selections in the originating Neovim pane.'
   [git-menu]='Open Git and GitHub tools.'
@@ -86,6 +97,7 @@ declare -A command_line=(
   [docker]='lazydocker'
   [jira]='lazyjira'
   [processes]='btop'
+  [terminal]="${terminal_command[*]##*/}"
   [workmux]='workmux dashboard'
   [files]='yazi'
   [git-menu]=''
@@ -97,6 +109,7 @@ declare -A executable=(
   [docker]='lazydocker'
   [jira]='lazyjira'
   [processes]='btop'
+  [terminal]="${terminal_command[0]}"
   [workmux]='workmux'
   [files]='yazi'
   [git-menu]=''
@@ -234,6 +247,9 @@ run_item() {
     return 127
   fi
 
+  if [[ $id == terminal ]]; then
+    exec "${terminal_command[@]}"
+  fi
   read -r -a command <<<"${command_line[$id]}"
   exec "${command[@]}"
 }
@@ -276,7 +292,8 @@ fzf_action() {
       case "$mode:$value" in
         'Launcher › :d') become_action docker ;;
         'Launcher › :j') become_action jira ;;
-        'Launcher › :t') become_action processes ;;
+        'Launcher › :p') become_action processes ;;
+        'Launcher › :t') become_action terminal ;;
         'Launcher › :w') if is_enabled workmux; then become_action workmux; else printf ignore; fi ;;
         'Launcher › :y') become_action files ;;
         'Launcher › :g') git_action ;;
@@ -317,7 +334,7 @@ launch_picker() {
     "ctrl-c:abort"
     "/:transform(${helper} search)"
   )
-  for shortcut_key in d j t w y g n q; do
+  for shortcut_key in d j p t w y g n q; do
     bindings+=("${shortcut_key}:transform(${helper} shortcut ${shortcut_key})")
   done
 

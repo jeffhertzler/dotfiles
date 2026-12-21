@@ -109,6 +109,30 @@ restricted fzf package through Git Bash. Chezmoi links both profiles from
 `~/dev/herdr-command-palette`; it
 does not install the public package directly.
 
+## Scratch terminals (Arch)
+
+`Ctrl+A`, then `t` shows or hides an 80% popup for the current tab, even
+while a command is running. Its shell starts in the active pane's directory
+on first use. Changing panes in that tab returns to the same shell. `exit`
+or `Ctrl+D` at an empty prompt ends it; `Ctrl+A` twice sends a literal Ctrl+A.
+The launcher's Terminal shortcut (`Ctrl+A`, `p`, `t`) shows or hides the same
+shell, using the launcher's 90% popup when opened there. On systems without
+`herdr-scratch`, that menu entry opens a disposable shell. Processes is
+`Ctrl+A`, `p`, `p`.
+
+`~/.local/bin/herdr-scratch` starts a separate named Herdr server on demand
+and uses `terminal session control` for the popup. Inspect its workspaces with
+`herdr --session dotfiles-scratch workspace list`. This session is reserved for
+these shells. A watcher per originating server listens for close events and
+checks ownership using tab, pane and terminal IDs under
+`~/.local/state/herdr-scratch/`. **Closing the parent tab or workspace ends
+its scratch shell and can interrupt running jobs.** Hiding preserves processes;
+restarting the backing server does not. The popup displays Herdr's ANSI frames,
+not inline graphics.
+
+Run `python3 tests/herdr-scratch_test.py` on Arch for isolated Herdr/Zsh
+popup tests. The tests use a temporary home and private session sockets.
+
 ## Worktrunk picker
 
 The action names below are Unix IDs. Windows keybindings use the corresponding
