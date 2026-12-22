@@ -45,6 +45,7 @@ tests
 # Each Unix profile receives only its own overlay.
 {{- if ne $profile "wsl" }}
 .wsl.zsh
+.local/bin/notify-send
 {{- end }}
 {{- if ne $profile "macos" }}
 .mac.zsh

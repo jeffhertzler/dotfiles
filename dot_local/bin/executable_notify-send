@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# WSL: Herdr's Linux client calls notify-send for system delivery, including
+# when the actual agent runs on a remote machine. Leave other apps to libnotify.
+set -euo pipefail
+if [[ ${1-} != --app-name || ${2-} != Herdr || ${3-} != -- || $# -lt 4 || $# -gt 5 ]]; then
+  exec /usr/bin/notify-send "$@"
+fi
+
+# Rex associates OSC 777 with the actual window and block for click-through.
+# Herdr discards the helper's stdout, but it inherits the client's controlling tty.
+if [[ ${TERM_PROGRAM-} == rex && -n ${REX_BLOCK-} ]]; then
+  title=$4 body=${5-}
+  # No field separators or terminal controls from workspace/agent names.
+  if printf '\033]777;notify;%s;%s\033\\' "${title//[[:cntrl:];]/ }" "${body//[[:cntrl:];]/ }" >/dev/tty; then
+    exit 0
+  fi
+fi
+
+# Agent titles and workspace names are data, not PowerShell or XML source.
+export HERDR_TOAST_TITLE=$4 HERDR_TOAST_BODY=${5-}
+export WSLENV="${WSLENV:+$WSLENV:}HERDR_TOAST_TITLE/w:HERDR_TOAST_BODY/w"
+exec powershell.exe -NoProfile -NonInteractive -Command '
+$ErrorActionPreference = "Stop"
+$app = "Herdr.WSL"
+# A separate per-user identity keeps WSL toasts in Windows Notification Center
+# without claiming the native Herdr client or installing a click handler.
+$key = "HKCU:\Software\Classes\AppUserModelId\$app"
+if (!(Test-Path $key)) {
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty $key DisplayName "Herdr (WSL)"
+    Set-ItemProperty $key CustomActivator "{898f5e82-22f6-48e7-ade1-883a4fcb8d75}"
+}
+$manager = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]
+$template = [Windows.UI.Notifications.ToastTemplateType, Windows.UI.Notifications, ContentType=WindowsRuntime]::ToastText02
+$xml = $manager::GetTemplateContent($template)
+$text = $xml.GetElementsByTagName("text")
+[void]$text.Item(0).AppendChild($xml.CreateTextNode($env:HERDR_TOAST_TITLE))
+if ($env:HERDR_TOAST_BODY) {
+    [void]$text.Item(1).AppendChild($xml.CreateTextNode($env:HERDR_TOAST_BODY))
+}
+$toast = [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType=WindowsRuntime]::new($xml)
+$manager::CreateToastNotifier($app).Show($toast)
+'
