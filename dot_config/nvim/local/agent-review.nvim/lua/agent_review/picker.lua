@@ -122,7 +122,7 @@ function M.open(opts)
   end
   if opts.state == "unmapped" and opts.origin ~= "local"
     and waiting_for_maps(context, opts, owner_win, active_session) then return end
-  local items, has_threads = {}, false
+  local items, has_threads, bindings = {}, false, {}
   for _, annotation in ipairs(annotations) do
     if opts.origin ~= "github" and (not opts.state or opts.state == annotation.status) then
       table.insert(items, {
@@ -134,6 +134,7 @@ function M.open(opts)
   if opts.origin ~= "local" then
     for session_id, stored in pairs(context.state.github_snapshots()) do
       if opts.all or session_id == opts.session then
+        bindings[session_id] = require("agent_review.github_handoff").bind(session_id, owner_win)
         local snapshot = vim.deepcopy(stored)
         local github = require("agent_review.github_review")
         local mapped = github.maps(session_id)
@@ -144,12 +145,18 @@ function M.open(opts)
           local mapping_label = not mapped and thread.kind == "inline" and "checking location"
             or (has_location and "mapped" or "unmapped")
           local checkout_label = opts.all and (" · " .. (snapshot.root or sessions.get(session_id).file)) or ""
+          local addressed = context.state.github_addressed(session_id, thread.id)
           local matches = not opts.state or (opts.state == "unmapped" and not has_location)
+            or (opts.state == "addressed" and addressed) or (opts.state == "unaddressed" and not addressed)
             or (opts.state == "outdated" and thread.outdated)
             or opts.state == state_label
-          if matches and (not opts.thread_ids or opts.thread_ids[thread.id]) then
+          -- GitHub also creates a review for an inline-only comment or reply.
+          -- Hide the empty wrapper here, not in the published snapshot.
+          local first = thread.messages[1]
+          local empty_review = thread.kind == "review" and thread.review_state == "COMMENTED"
+            and not first.body:find("%S")
+          if matches and not empty_review and (not opts.thread_ids or opts.thread_ids[thread.id]) then
             has_threads = true
-            local first = thread.messages[1]
             local origin_label = opts.all and string.format("GitHub %s #%d%s", snapshot.pr.repository, snapshot.pr.number, checkout_label) or "GitHub"
             local location = thread.location and thread.location.path or ""
             if thread.kind == "inline" then
@@ -158,13 +165,19 @@ function M.open(opts)
               if opts.thread_ids and thread.location then location = (thread.location.side or "") .. " " .. location end
               state_label = state_label .. " · " .. mapping_label
             end
+            if addressed then state_label = state_label .. " · addressed locally" end
             local replies = #thread.messages - 1
             local count = replies > 0 and (" +" .. replies .. (replies == 1 and " reply" or " replies")) or ""
             local label = string.format("[%s · %s%s]", origin_label, state_label, thread.outdated and " · outdated" or "")
             local byline = first.author.login .. count
             if location ~= "" then byline = location .. " · " .. byline end
+            local body = require("agent_review.github_ui").display_body(first.body)
+            local summary = vim.trim(body:gsub("%s+", " "))
+            local subject = location ~= "" and location or github.thread_state(thread):lower():gsub("_", " ")
+            local status = label:sub(2, -2):gsub(" · checking location", "")
             table.insert(items, { snapshot = snapshot, thread = thread, session_id = session_id,
-              text = label .. " " .. byline .. "  " .. first.body:gsub("\n", " ") })
+              subject = subject, replies = count, summary = summary, status = status, addressed = addressed,
+              text = label .. " " .. byline .. "  " .. summary })
           end
         end
       end
@@ -172,7 +185,7 @@ function M.open(opts)
   end
   local snapshot = opts.origin ~= "local" and opts.session and context.state.github_snapshot(opts.session)
   local remote_title = snapshot and string.format("GitHub · %s #%d — %s · Refreshed %s",
-    snapshot.pr.repository, snapshot.pr.number, snapshot.pr.title, snapshot.completed_at)
+    snapshot.pr.repository, snapshot.pr.number, snapshot.pr.title:gsub("%c", " "), snapshot.completed_at)
   if #items == 0 then
     if remote_title then
       local message = #snapshot.threads == 0 and "No published discussion" or "No matching discussion"
@@ -188,27 +201,67 @@ function M.open(opts)
     return false
   end
   local function open_item(item)
-    if item.thread then require("agent_review.github_review").view(item.snapshot, item.thread, { session_id = item.session_id, winid = owner_win })
+    if item.thread then
+      require("agent_review.github_review").view(item.snapshot, item.thread,
+        { session_id = item.session_id, winid = owner_win, binding = bindings[item.session_id] })
     else navigate(tabpage, item.annotation) end
+  end
+
+  local function stage_threads(picker)
+    if context.closed then return end
+    local ids, session_id = {}, nil
+    for _, row in ipairs(picker:selected({ fallback = true })) do
+      if not row.thread or (session_id and session_id ~= row.session_id) then
+        vim.notify("Select only GitHub discussions from one session; nothing staged", vim.log.levels.WARN)
+        return
+      end
+      session_id = row.session_id
+      ids[#ids + 1] = row.thread.id
+    end
+    if not session_id then return end
+    picker:close()
+    require("agent_review.github_handoff").stage(bindings[session_id], ids)
   end
 
   local ok, snacks = pcall(require, "snacks")
   if ok then
-    local layout = { preset = "select", preview = false }
-    if has_threads then
-      layout.layout = { footer = " Enter: open   g: go to code   Esc: close ", footer_pos = "center" }
+    local ui = require("agent_review.github_ui")
+    local function format(item)
+      if not item.thread then return { { item.text } } end
+      local chunks = { { item.subject, "SnacksPickerFile" } }
+      if item.addressed then chunks[#chunks + 1] = { " ✓", "DiagnosticOk" } end
+      if item.thread.outdated then chunks[#chunks + 1] = { " outdated", "DiagnosticWarn" } end
+      if item.replies ~= "" then chunks[#chunks + 1] = { item.replies, "Comment" } end
+      local first = item.thread.messages[1]
+      local summary = item.summary ~= "" and item.summary or ("@" .. first.author.login)
+      chunks[#chunks + 1] = { "  " .. summary }
+      if item.summary == "" and first.created_at then
+        chunks[#chunks + 1] = { "  " .. first.created_at:sub(1, 16):gsub("T", " "), "Comment" }
+      end
+      return chunks
+    end
+    local function hints(layout)
+      local box = layout.layout
+      if box.box == "vertical" and box.min_height then
+        box.min_height = math.min(box.min_height, math.max(1, vim.o.lines - 6))
+      end
+      if box.box == "horizontal" and box[1] and box[1].box then box = box[1] end
+      box.footer = " Enter: open   g: code   Tab: select   s: stage "
+      box.footer_pos = "center"
     end
     snacks.picker({
       title = opts.title
-        or (remote_title and "Review comments · " .. remote_title)
+        or (snapshot and ("Review · " .. snapshot.pr.repository .. " #" .. snapshot.pr.number))
         or (opts.all and "All review annotations")
         or (active_session and active_session.name)
         or "Review annotations",
       items = items,
-      format = "text",
+      format = has_threads and format or "text",
+      preview = has_threads and ui.preview or nil,
       focus = "list",
-      layout = layout,
+      layout = has_threads and { config = hints } or { preset = "select", preview = false },
       actions = {
+        stage_threads = has_threads and stage_threads or nil,
         navigate_code = function(picker, item)
           picker:close()
           if item and not context.closed then
@@ -259,6 +312,7 @@ function M.open(opts)
             e = { "edit_annotation", desc = "Edit annotation" },
             r = { "toggle_resolved", desc = "Resolve or reopen annotation" },
             g = { "navigate_code", desc = "Navigate verified code location" },
+            s = has_threads and { "stage_threads", desc = "Stage selected GitHub discussions for an agent" } or nil,
           },
         },
       },
@@ -273,7 +327,7 @@ function M.open(opts)
   end
 
   vim.ui.select(items, {
-    prompt = remote_title or "Review annotations",
+    prompt = snapshot and ("Review · " .. snapshot.pr.repository .. " #" .. snapshot.pr.number) or "Review annotations",
     format_item = function(item)
       return item.text
     end,

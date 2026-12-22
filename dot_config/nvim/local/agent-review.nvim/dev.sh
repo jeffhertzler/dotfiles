@@ -11,6 +11,13 @@ gh_config=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}
 sandbox=${AGENT_REVIEW_DEV_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-review-dev/github-review}
 appname=agent-review-dev
 
+if [[ ${1:-} == --full ]]; then
+  shift
+  source "$plugin_root/tests/full_profile.sh"
+  exit
+fi
+
+unset AGENT_REVIEW_FULL_PROFILE
 agent_nvim_snapshot_dependencies "$sandbox" "$appname" \
   snacks.nvim codediff.nvim plenary.nvim gitsigns.nvim neogit
 agent_nvim_enter_isolation "$sandbox" "$appname"

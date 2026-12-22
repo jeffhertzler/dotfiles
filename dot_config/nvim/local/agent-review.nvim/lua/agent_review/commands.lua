@@ -129,7 +129,7 @@ local function candidates(cmdline, cursorpos)
   elseif action == "github" then
     return { "open", "refresh", "thread", "navigate", "clear-cache" }
   elseif action == "list" then
-    return { "--all", "--origin=local", "--origin=github", "--state=open", "--state=resolved", "--state=outdated", "--state=unmapped" }
+    return { "--all", "--origin=local", "--origin=github", "--state=open", "--state=resolved", "--state=outdated", "--state=unmapped", "--state=addressed", "--state=unaddressed" }
   elseif action == "compose" then
     return { "--all" }
   elseif action == "send" then

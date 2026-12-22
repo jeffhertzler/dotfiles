@@ -22,6 +22,8 @@ vim.fn.writefile({ "header", "local value = 200", "target line", "footer" }, roo
 local before_status, before_head = git("status", "--porcelain"), git("rev-parse", "HEAD")
 
 local data = fixtures.load()
+local comment = data.ReviewMessages.THREAD_1[1].data.node.comments.nodes[1]
+comment.body = comment.body .. " :heart_eyes:"
 local raw = data.ReviewPR[1].data.repository.pullRequest
 raw.baseRefOid, raw.headRefOid = base, head
 for _, page in ipairs(data.ReviewMessages.THREAD_1) do
@@ -69,6 +71,8 @@ end
 require("agent_review.render").refresh_visible()
 assert(#remote_boxes(source_buf) == 1)
 assert(remote_boxes(source_buf)[1].text:find("reviewer", 1, true))
+assert(remote_boxes(source_buf)[1].text:find("😍", 1, true))
+assert(review.github.current().threads[1].messages[1].body == comment.body)
 assert(remote_boxes(source_buf)[1].text:find("1 reply · Space r t", 1, true))
 local function read_here(line, id, expected, command)
   local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()

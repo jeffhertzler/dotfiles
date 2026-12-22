@@ -166,6 +166,7 @@ local function comment_box(annotation, highlight)
     table.insert(state_labels, string.upper(annotation.freshness))
   end
   if annotation.remote and annotation.remote.outdated then table.insert(state_labels, "OUTDATED") end
+  if annotation.remote and annotation.remote.addressed then table.insert(state_labels, "ADDRESSED LOCALLY") end
   local states = #state_labels > 0 and (" · " .. table.concat(state_labels, " · ")) or ""
   local header = string.format(
     "[%s %s%s · %s]",
@@ -317,8 +318,10 @@ local function remote_annotations(view, refresh_bufnr)
     if target then
       local first = thread.messages[1]
       annotations[#annotations + 1] = { id = "github:" .. thread.id, author = { kind = "forge", name = first.author.login },
-        body = first.body, kind = "note", status = thread.resolved and "resolved" or "open", freshness = freshness,
-        target = target, remote = { id = thread.id, outdated = thread.outdated, replies = #thread.messages - 1 } }
+        body = require("agent_review.github_ui").display_body(first.body), kind = "note",
+        status = thread.resolved and "resolved" or "open", freshness = freshness,
+        target = target, remote = { id = thread.id, outdated = thread.outdated, replies = #thread.messages - 1,
+          addressed = store.state.github_addressed(session.id, thread.id) } }
     end
   end
   -- An eligible mapping read the buffer, even if its anchor is currently

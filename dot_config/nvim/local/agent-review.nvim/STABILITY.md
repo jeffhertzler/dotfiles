@@ -23,6 +23,9 @@ Phase 1 integration.
   verified working/revision projections and current complete inline alignments.
 - Retain separate per-session/worktree remote caches without changing private
   IDs, draft status, local send/export, RPC v1, or Pi feedback instances.
+- Stage only deliberately selected published threads via Agent Bridge without
+  submitting. Track addressed status locally and explicitly read cached GitHub
+  summaries or selected discussions via `agent-review github list|show`.
 
 ## Public boundaries
 
@@ -34,8 +37,8 @@ Agents use the `agent-review` executable. Its implementation calls the
 independently versioned `require("agent_review.rpc").dispatch(request)` boundary.
 RPC wire schema is v1; on-disk persistence is schema v3, with non-destructive
 v1/v2 migration. Published GitHub snapshots are a separate read-only cache, not
-local annotations. See `GITHUB_REVIEW_PLAN.md` for completed Phase 1 acceptance
-and the deferred handoff/publication phases. Generic mutations reject remote
+local annotations. Local addressed markers are optional separate v3 data.
+See `GITHUB_REVIEW_PLAN.md` for Phases 1–2 and the deferred publication phase. Generic mutations reject remote
 records. Hashes of seen IDs prevent reuse in new RPC imports even after clearing
 the cache, without reclassifying existing private annotations. Reading inactive
 sessions never restores them or changes which private notes will be staged.
@@ -51,7 +54,7 @@ own Agent Review state.
 - direct cursor/column selection inside CodeDiff virtual deletion rows;
 - unprovable GitHub locations (missing/shallow/ambiguous history, unknown old-side
   rename filenames and outdated comparison bases);
-- selected remote context handoff, local addressed markers, and remote mutations;
+- remote mutations and pending GitHub review management;
 - forge synchronization;
 - offline bundle formats.
 
@@ -72,7 +75,9 @@ private-note restart, schema migration/corrupt-state protection, picker/viewer,
 request supersession/session switches, fork-aware branch discovery, exact
 merge-base/revision navigation and overlays, moved/changed/ambiguous content,
 renames/deletions, missing original objects, two worktrees, stale alignment and
-same-window buffer/session-switch cancellation, feedback isolation, and the review
+same-window buffer/session-switch cancellation, single/multi-thread handoff,
+stale target cancellation, local addressed persistence, cached CLI/RPC reads,
+feedback isolation, and the review
 input adapter, regular buffers, columns, CRUD, command/API boundaries,
 transactional RPC, unopened-file anchoring,
 AgentBridge send integration, persistence/restart, v1 migration,

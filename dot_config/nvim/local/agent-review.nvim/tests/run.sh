@@ -35,6 +35,7 @@ make_file() {
 for name in github_discovery github_discovery_ui github_mapping github_projection \
   github_navigation github_navigation_edges github_safety github github_failures \
   github_ui github_picker_refresh github_context github_persistence \
+  github_handoff github_addressed github_rpc \
   core columns input commands rpc rpc_unopened bridge_send codediff_mapping \
   agent_diff agent_diff_changeset patch feedback feedback_shared feedback_return \
   feedback_rpc_contexts feedback_picker_contexts feedback_stage; do
@@ -99,5 +100,7 @@ run_case codediff "$state" "$file" 30
 AGENT_REVIEW_PLUGIN_ROOT="$plugin_root" \
   timeout 20s "${NVIM_TEST_PYTHON:-pynvim-python}" \
     "$tests_root/feedback_redraw_test.py" "$plugin_root" "$tmp/feedback-redraw"
+
+bash "$tests_root/github_cli.sh"
 
 printf '\nAll agent-review tests passed.\n'

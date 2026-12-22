@@ -62,15 +62,21 @@ function M.list(workspace_key, opts)
   return result
 end
 
+-- For guards and cache reads: never activate a fallback as a side effect.
+function M.active(workspace_key)
+  local id = active_by_workspace[workspace_key]
+  local session = id and M.get(id)
+  if session and session.status ~= "archived" then return session end
+end
+
 function M.current(workspace_key)
   workspace_key = workspace_key or scope.current()
   if not workspace_key then
     return nil
   end
 
-  local active_id = active_by_workspace[workspace_key]
-  local active = active_id and M.get(active_id) or nil
-  if active and active.status ~= "archived" then
+  local active = M.active(workspace_key)
+  if active then
     return active
   end
 

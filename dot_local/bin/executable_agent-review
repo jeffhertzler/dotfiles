@@ -8,6 +8,8 @@ Usage: agent-review [--server SOCKET] COMMAND [ARGS]
 Commands:
   context                       Show active Neovim review context
   list [--all]                  List current-session annotations
+  github list                   Summarize cached GitHub threads (no bodies)
+  github show THREAD_ID...      Read selected cached discussions and replies
   apply [FILE|-]                Atomically import annotation JSON
   update [FILE|-]               Update annotations from JSON
   resolve ID...                 Resolve annotations
@@ -93,9 +95,29 @@ if [[ $command == help || $command == --help || $command == -h ]]; then
   usage
   exit 0
 fi
+if [[ $command == github ]]; then
+  if [[ $# -eq 1 && $1 == list ]]; then
+    request='{"operation":"github.list","payload":{"schemaVersion":1}}'
+  elif [[ ${1:-} == show && $# -gt 1 && $# -le 501 ]]; then
+    shift
+    for id in "$@"; do
+      if [[ -z $id || $id == -* || $id == *[[:space:][:cntrl:]]* ]]; then
+        printf 'agent-review: invalid GitHub thread ID\n' >&2
+        exit 2
+      fi
+    done
+    request=$(jq -cn --args '{operation:"github.show",payload:{schemaVersion:1,ids:$ARGS.positional}}' -- "$@")
+  else
+    printf 'Usage: agent-review github list | github show THREAD_ID... (1–500 IDs)\n' >&2
+    exit 2
+  fi
+fi
 server=$(discover_server)
 
 case "$command" in
+  github)
+    rpc "$request"
+    ;;
   context)
     rpc '{"operation":"context"}'
     ;;

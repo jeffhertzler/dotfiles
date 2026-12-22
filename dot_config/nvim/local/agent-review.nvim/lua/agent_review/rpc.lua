@@ -541,6 +541,124 @@ function M.context()
   }
 end
 
+-- Unlike private annotation defaults, GitHub reads never search other windows.
+-- A discussion viewer must still belong to its owner's active checkout and PR.
+local function github_source()
+  local bufnr = vim.api.nvim_get_current_buf()
+  if contexts.metadata(bufnr) then return nil, "GitHub review is unavailable in Pi feedback buffers" end
+  local viewer = vim.b[bufnr].agent_review_github
+  if viewer ~= nil then
+    if type(viewer) ~= "table" or not positive_integer(viewer.owner_win)
+      or not vim.api.nvim_win_is_valid(viewer.owner_win)
+      or vim.api.nvim_win_get_tabpage(viewer.owner_win) ~= vim.api.nvim_get_current_tabpage() then
+      return nil, "GitHub discussion owner is no longer available"
+    end
+    bufnr = vim.api.nvim_win_get_buf(viewer.owner_win)
+  end
+  local context = code_context(bufnr)
+  if not context or not context.path then return nil, "Open a code buffer with an active review session" end
+  local workspace = require("agent_review.scope").key(context.root, context.path)
+  local session = sessions.active(workspace)
+  if not session or session.status ~= "active" or session.workspace ~= workspace or session.root ~= context.root
+    or (viewer and viewer.session_id ~= session.id) then
+    return nil, "No matching active review session for this checkout"
+  end
+  local snapshot = state.github_snapshot(session.id)
+  if not snapshot or snapshot.root ~= session.root then return nil, "No cached PR for this session and checkout" end
+  if viewer and (not vim.deep_equal(viewer.expected_pr, snapshot.pr)
+    or not vim.iter(snapshot.threads):any(function(thread) return thread.id == viewer.thread_id end)) then
+    return nil, "Cached PR changed; reopen the GitHub discussion"
+  end
+  return { id = session.id, snapshot = snapshot }
+end
+
+local function github_thread(origin, thread, full)
+  local location = thread.location
+  local result = {
+    id = thread.id, kind = thread.kind, author = vim.deepcopy(thread.messages[1].author),
+    url = thread.url or origin.snapshot.pr.url, messageCount = #thread.messages, reviewState = thread.review_state,
+    resolved = thread.resolved, resolvedBy = thread.resolved_by, outdated = thread.outdated,
+    addressed = state.github_addressed(origin.id, thread.id) == true,
+    location = location and {
+      path = location.path, side = location.side, startSide = location.start_side,
+      line = location.line, startLine = location.start_line,
+      originalLine = location.original_line, originalStartLine = location.original_start_line,
+    },
+  }
+  if full then
+    result.messages = {}
+    for _, message in ipairs(thread.messages) do
+      result.messages[#result.messages + 1] = {
+        id = message.id, author = vim.deepcopy(message.author), url = message.url, body = message.body,
+        createdAt = message.created_at, updatedAt = message.updated_at, replyTo = message.reply_to,
+        reviewId = message.review_id, reviewState = message.review_state,
+        commit = message.commit, originalCommit = message.original_commit,
+      }
+    end
+  end
+  return result
+end
+
+local function github_read(request)
+  local full = request.operation == "github.show"
+  local payload = request.payload
+  if payload == nil then payload = vim.empty_dict() end
+  if type(payload) ~= "table" or vim.islist(payload) then return failure("payload must be an object") end
+  for key in pairs(request) do
+    if key ~= "operation" and key ~= "payload" and key ~= "schemaVersion" then
+      return failure("unsupported GitHub request field", nil, key)
+    end
+  end
+  for key in pairs(payload) do
+    if key ~= "schemaVersion" and not (full and key == "ids") then
+      return failure("unsupported GitHub payload field", nil, key)
+    end
+  end
+  if (request.schemaVersion ~= nil and request.schemaVersion ~= 1)
+    or (payload.schemaVersion ~= nil and payload.schemaVersion ~= 1) then
+    return failure("unsupported schemaVersion", nil, "schemaVersion")
+  end
+  if full and (not vim.islist(payload.ids) or #payload.ids == 0 or #payload.ids > 500) then
+    return failure("ids must be an array of 1 to 500 thread IDs", nil, "ids")
+  end
+
+  local origin, err = github_source()
+  if not origin then return failure(err) end
+  local snapshot = origin.snapshot
+  local source = snapshot.threads
+  if full then
+    local by_id = {}
+    for _, thread in ipairs(source) do by_id[thread.id] = thread end
+    source = {}
+    local seen = {}
+    for index, id in ipairs(payload.ids) do
+      if type(id) ~= "string" or id == "" or id:find("[%s%c]") or id:sub(1, 1) == "-" then
+        return failure("invalid GitHub thread ID", index, "ids")
+      end
+      if seen[id] then return failure("duplicate GitHub thread ID", index, "ids") end
+      if not by_id[id] then return failure("GitHub thread not found in this session", index, "ids") end
+      seen[id], source[index] = true, by_id[id]
+    end
+  end
+  local threads = {}
+  for index, thread in ipairs(source) do threads[index] = github_thread(origin, thread, full) end
+  local pr = snapshot.pr
+  local comparison = type(snapshot.comparison) == "table" and snapshot.comparison or nil
+  return {
+    ok = true, schemaVersion = 1, origin = "github", sessionId = origin.id, root = snapshot.root,
+    cached = true, completedAt = snapshot.completed_at,
+    pr = {
+      hostname = pr.hostname, repository = pr.repository, repositoryId = pr.repository_id,
+      id = pr.id, number = pr.number, title = pr.title, url = pr.url, headRepository = pr.head_repository,
+      baseOid = pr.base_oid, headOid = pr.head_oid,
+    },
+    comparison = comparison and {
+      baseOid = comparison.base_oid, headOid = comparison.head_oid, unavailableReason = comparison.unavailable_reason,
+    },
+    threads = threads,
+  }
+end
+
 function M.dispatch(request)
   if type(request) ~= "table" then
     return failure("request must be an object")
@@ -559,6 +677,8 @@ function M.dispatch(request)
     return M.list(request.payload or {})
   elseif request.operation == "context" then
     return M.context()
+  elseif request.operation == "github.list" or request.operation == "github.show" then
+    return github_read(request)
   end
   return failure("unsupported operation: " .. tostring(request.operation), nil, "operation")
 end

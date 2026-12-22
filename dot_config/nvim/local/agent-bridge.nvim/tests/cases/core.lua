@@ -30,3 +30,19 @@ vim.cmd("Agent send file")
 assert(sent[3].message == sent[2].message)
 
 transport.send = original_send
+
+-- The same last-moment guard protects both backends, including error fallback.
+local targets = require("agent_bridge.targets")
+for _, herdr in ipairs({ false, true }) do
+  local choose, valid, result = nil, true, nil
+  targets.in_herdr = function() return herdr end
+  targets.resolve = function(_, done) choose = done end
+  local setreg = vim.fn.setreg
+  vim.fn.setreg = function() error("a stale message must not reach the clipboard") end
+  bridge.send("stale context", { before_send = function() return valid end }, function(ok) result = ok end)
+  assert(choose and result == nil)
+  valid = false
+  choose(nil, "no longer available")
+  vim.fn.setreg = setreg
+  assert(result == false)
+end

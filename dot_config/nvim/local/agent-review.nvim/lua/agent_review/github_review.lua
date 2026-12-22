@@ -324,52 +324,65 @@ end
 
 function M.view(snapshot, thread, opts)
   opts = opts or {}
+  local handoff = require("agent_review.github_handoff")
+  local binding = opts.binding or handoff.bind(opts.session_id, opts.winid)
   local cached = opts.session_id and prepared[opts.session_id]
   local same_pr = cached and same_comparison(cached.snapshot.pr, snapshot.pr)
   local mapping = same_pr and cached.result and cached.result.threads[thread.id]
-  local mapping_label = same_pr and not cached.result and "Checking local revision…"
-    or mapping and mapping.mapped and ("Mapped to " .. mapping.selected_oid .. (mapping.historical and " (original file snapshot)" or ""))
-    or ("Unmapped: " .. (mapping and mapping.reason or "local revision check unavailable"))
-  local lines = {
-    string.format("# GitHub · %s #%d — %s", snapshot.pr.repository, snapshot.pr.number, snapshot.pr.title), "",
-    "State: " .. M.thread_state(thread) .. (thread.outdated and " · outdated" or ""),
-  }
-  if thread.location then
-    local location = thread.location
-    lines[#lines + 1] = string.format("Location: %s · %s · %s–%s (original %s–%s)",
-      location.path or "unknown", location.side or "unknown", tostring(location.start_line or location.line or "file"),
-      tostring(location.line or "file"), tostring(location.original_start_line or location.original_line or "file"),
-      tostring(location.original_line or "file"))
-  end
-  for _, msg in ipairs(thread.messages) do
-    vim.list_extend(lines, { "", "## " .. msg.author.login .. " · " .. (msg.created_at or "unknown time"), "" })
-    vim.list_extend(lines, vim.split(msg.body, "\n", { plain = true }))
-    if msg.url then lines[#lines + 1] = msg.url end
-  end
-  vim.list_extend(lines, { "", "## Review details", "PR: " .. snapshot.pr.url, "Thread: " .. (thread.url or snapshot.pr.url),
-    "Last complete refresh: " .. snapshot.completed_at, mapping_label,
-    "Base tip: " .. snapshot.pr.base_oid, "Head: " .. snapshot.pr.head_oid })
-  if snapshot.comparison and snapshot.comparison.base_oid then lines[#lines + 1] = "Comparison merge base: " .. snapshot.comparison.base_oid end
-  for _, msg in ipairs(thread.messages) do
-    lines[#lines + 1] = msg.author.login .. " · Remote ID: " .. msg.id
-    if msg.commit then lines[#lines + 1] = "Commit: " .. msg.commit end
-    if msg.original_commit then lines[#lines + 1] = "Original commit: " .. msg.original_commit end
-  end
+  local ui = require("agent_review.github_ui")
+  local messages = ui.messages(thread)
+  local addressed = require("agent_review.context").ordinary().state.github_addressed(opts.session_id, thread.id)
   local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-  vim.bo[bufnr].filetype, vim.bo[bufnr].bufhidden, vim.bo[bufnr].modifiable = "markdown", "wipe", false
-  vim.b[bufnr].agent_review_github = { session_id = opts.session_id, thread_id = thread.id, owner_win = opts.winid or vim.api.nvim_get_current_win(), expected_pr = vim.deepcopy(snapshot.pr) }
-  local width = math.max(1, math.min(100, vim.o.columns - 4))
-  local height = math.max(1, math.min(#lines, vim.o.lines - 6))
+  local ns = vim.api.nvim_create_namespace("agent_review_github_view")
   local can_navigate = thread.kind == "inline" and (not mapping or mapping.mapped)
-  local win = vim.api.nvim_open_win(bufnr, true, { relative = "editor", style = "minimal", border = "rounded",
-    title = " GitHub discussion ", width = width, height = height,
-    footer = can_navigate and " q / Esc: close   Enter: go to code " or " q / Esc: close ",
-    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1), col = math.max(0, math.floor((vim.o.columns - width) / 2)) })
-  for _, key in ipairs({ "q", "<Esc>" }) do
-    vim.keymap.set("n", key, function() vim.api.nvim_win_close(win, false) end,
-      { buffer = bufnr, nowait = true, desc = "Close GitHub discussion" })
+  local footer = "s: stage   a: addressed   d: details   " .. (can_navigate and "Enter: go to code   " or "") .. "Esc: close"
+  local win, resize, details
+  local function show(show_details)
+    details = show_details
+    local lines, title, hints
+    if details then
+      local summary, refs = require("agent_review.github_details").build(snapshot, { thread },
+        same_pr and cached.result, function() return addressed end)
+      summary[#summary + 1] = ""
+      lines = ui.detail_lines(vim.list_extend(summary, refs))
+      title, hints = "Review details", "d: conversation   Esc: close"
+    else
+      title, hints = ui.subject(thread), footer
+      local status = M.thread_state(thread) .. (thread.outdated and " · outdated" or "")
+      if addressed then status = status .. " · Local: addressed" end
+      if thread.kind == "inline" and mapping and not mapping.mapped then status = status .. " · Unmapped" end
+      lines = vim.list_extend(vim.list_extend({}, messages), { "", status })
+    end
+    vim.bo[bufnr].modifiable = true
+    vim.api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+    vim.bo[bufnr].modifiable = false
+    if details then
+      ui.highlight_details(bufnr, ns, lines)
+    else
+      for i, line in ipairs(lines) do
+        local group = i == #lines and "Comment" or (line:match("^@") or line:match("^↳ @")) and "Identifier"
+        if group then vim.api.nvim_buf_set_extmark(bufnr, ns, i - 1, 0, { end_col = #line, hl_group = group }) end
+      end
+    end
+    if resize then resize(title, hints, lines) end
+    return lines
   end
+  local lines = show()
+  vim.bo[bufnr].filetype, vim.bo[bufnr].bufhidden = "markdown", "wipe"
+  vim.b[bufnr].agent_review_github = { session_id = opts.session_id, thread_id = thread.id, owner_win = opts.winid or vim.api.nvim_get_current_win(), expected_pr = vim.deepcopy(snapshot.pr) }
+  win, resize = ui.popup(bufnr, ui.subject(thread), footer, lines)
+  ui.details_key(bufnr, win, show)
+  vim.keymap.set("n", "s", function() handoff.stage(binding, { thread.id }) end,
+    { buffer = bufnr, desc = "Stage this GitHub discussion for an agent" })
+  vim.keymap.set("n", "a", function()
+    local value = handoff.toggle(binding, thread.id)
+    if value == nil then return end
+    addressed = value
+    local view = vim.fn.winsaveview()
+    show(details)
+    vim.fn.winrestview(view)
+  end, { buffer = bufnr, desc = "Toggle addressed locally (no GitHub changes)" })
   if can_navigate then
     vim.keymap.set("n", "<CR>", "<Cmd>AgentReview github navigate<CR>", { buffer = bufnr, desc = "Go to reviewed code" })
   end

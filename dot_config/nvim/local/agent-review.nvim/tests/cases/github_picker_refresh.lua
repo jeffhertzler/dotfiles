@@ -37,8 +37,29 @@ load(empty)
 local confirmation = table.concat(notifications, "\n")
 assert(not picker and confirmation:find("example/project #7", 1, true) and confirmation:find("Preserve errors", 1, true)
   and confirmation:find(review.github.current().completed_at, 1, true) and confirmation:find("No published", 1, true), confirmation)
+local data = fixtures.load()
+local reviews = data.ReviewSummaries[1].data.repository.pullRequest.reviews
+local function add_review(id, state, body)
+  local node = vim.deepcopy(reviews.nodes[1])
+  node.id, node.state, node.body = id, state, body
+  reviews.nodes[#reviews.nodes + 1] = node
+  reviews.totalCount = #reviews.nodes
+end
+add_review("REVIEW_2", "COMMENTED", "")
+add_review("BLANK", "COMMENTED", " \t\r\n")
+add_review("SUMMARY", "COMMENTED", "One more thing")
+add_review("APPROVAL", "APPROVED", "")
+add_review("CHANGES", "CHANGES_REQUESTED", "")
+load(data)
+assert(#review.github.current().threads == 9, "retain the complete published snapshot")
+local visible = {}
+for _, row in ipairs(picker.items) do visible[row.thread.id] = row.thread end
+assert(#picker.items == 7 and not visible.REVIEW_2 and not visible.BLANK)
+assert(visible.SUMMARY and visible.APPROVAL and visible.CHANGES)
+assert(visible.THREAD_1.messages[2].review_id == "REVIEW_2", "keep the inline reply")
 load(fixtures.load())
-assert(picker and #picker.items == 4 and picker.title:find(review.github.current().completed_at, 1, true))
+assert(picker and #picker.items == 4 and picker.title == "Review · example/project #7")
+assert(type(picker.preview) == "function" and not picker.layout.preset, "use the user's picker layout")
 assert(not review.github.current({ session_id = "nonexistent" }), "invalid explicit session must not silently select the current PR")
 local persistence = require("agent_review.persistence")
 assert(persistence.save_now())

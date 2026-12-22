@@ -17,6 +17,15 @@ local function tmux_send_keys(target, ...)
   return err == nil
 end
 
+-- A target picker can be asynchronous. Revalidate a captured selection at
+-- the last boundary before pasting or falling back to the clipboard.
+local function resolve(opts, done, callback)
+  targets.resolve({}, function(target, err)
+    if opts.before_send and not opts.before_send() then done(false); return end
+    callback(target, err)
+  end)
+end
+
 local function send_to_tmux(message, opts, done)
   opts = opts or {}
   done = done or function() end
@@ -26,7 +35,7 @@ local function send_to_tmux(message, opts, done)
     switch_to_target = true
   end
 
-  targets.resolve({}, function(target, target_err)
+  resolve(opts, done, function(target, target_err)
     if not target then
       if target_err == "target selection cancelled" then
         done(false)
@@ -99,7 +108,7 @@ local function send_to_herdr(message, opts, done)
     switch_to_target = true
   end
 
-  targets.resolve({}, function(target, target_err)
+  resolve(opts, done, function(target, target_err)
     if not target then
       if target_err == "target selection cancelled" then
         done(false)

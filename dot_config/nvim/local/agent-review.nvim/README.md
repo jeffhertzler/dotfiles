@@ -61,7 +61,7 @@ All command interactions live under one command with completion:
 
 `:AgentReview` with no arguments opens the active review picker.
 
-## GitHub review (Phase 1 complete, read-only and undeployed)
+## GitHub review (Phases 1–2, read-only on GitHub and undeployed)
 
 ```vim
 :AgentReview github open
@@ -76,6 +76,8 @@ All command interactions live under one command with completion:
 :AgentReview list --state=resolved
 :AgentReview list --state=outdated
 :AgentReview list --state=unmapped
+:AgentReview list --state=addressed
+:AgentReview list --state=unaddressed
 ```
 
 Open a code buffer first. The PR is bound to the active local review session and
@@ -93,16 +95,24 @@ only those conversations appear in the picker. `q` or `<Esc>` returns to the
 same line. The shortcut is buffer-local and won't replace an existing mapping;
 `:AgentReview github thread` does the same thing.
 
-The picker is a list of review conversations and private notes, not files.
+The picker uses your Snacks layout when GitHub discussions are present.
+Moving through the results previews each conversation or private note.
+GitHub comments display Unicode emoji using the bundled
+[github/gemoji mapping](lua/agent_review/gemoji.lua). Unknown and image-only
+shortcodes stay as text. The cache and exact Pi message keep the original Markdown.
+Empty `COMMENTED` reviews are hidden from the picker. Inline comments and
+replies remain in their threads, and approvals and change requests stay
+visible even without a summary.
 On a GitHub row, press `<CR>` to read the conversation or `g` to jump straight
 to verified code. In the discussion popup, `q` or `<Esc>` returns to the file.
 On a mapped discussion, `<CR>` jumps to the reviewed line (equivalent to
-`:AgentReview github navigate`). The popup shows messages and replies first,
-then revision details, mapping status, and the last complete refresh time. Navigation never activates a
-session. To navigate a thread from an inactive or archived session, first use
+`:AgentReview github navigate`). Press `d` for a summary of the PR, revisions,
+mapping, refresh time and replies. Scroll down for full links, commit hashes
+and GitHub IDs. Press `d` again to return to your place in the conversation.
+Navigation never activates a session. To navigate a thread from an inactive or archived session, first use
 `:AgentReview session switch <id>` (this also restores an archived session).
 
-The picker title shows the last successful refresh. A PR with no discussion
+The picker title identifies the repository and PR. A PR with no discussion
 or private notes produces a confirmation instead of an empty picker. After a
 restart, `--state=unmapped` waits for local revision checks rather than treating
 pending locations as unmapped.
@@ -141,8 +151,39 @@ separate index of hashes of seen GitHub IDs survives cache replacement and
 clearing, so RPC cannot reuse those IDs for new notes. Existing private notes
 keep their IDs and remain editable and exportable, even if the ID starts with
 `github:`. Local send/export excludes remote projections by their provenance.
-Lualine counts remain private-note counts. There are no GitHub mutation operations,
-selected remote handoff, or local addressed markers yet (Phases 2/3).
+Lualine counts remain private-note counts. Nothing here writes to GitHub.
+
+### Stage selected discussions for Pi
+
+- **One thread:** open it with `<leader>rt` or the picker, then press `s`.
+- **Several threads:** in `:AgentReview list --origin=github`, press `<Tab>` on
+  each desired row, then `s`. Without a selection, `s` uses the highlighted row.
+  Mixed private/GitHub or cross-session selections are rejected as a whole.
+- **Track progress:** in the discussion press `a` to toggle *addressed locally*.
+  This does not resolve a GitHub thread or edit a private note. Markers survive
+  refresh, clearing the cache and restarting. They belong to this local session,
+  checkout, PR and thread. Staging never marks a thread addressed.
+
+Agent Bridge stages text at the target input cursor and focuses it **without
+pressing Enter**. The developer launcher previews the discussion without
+sending anything. Use visual `y`, `yy`, or `ggVGy` to copy a selection, line,
+or the entire displayed review to the terminal clipboard (OSC 52). Press
+`d` to see the exact Pi message positioned at the summary. Scroll down for
+links and IDs or up for the staged discussion and instructions. Press `d`
+again to return to your place. `q` or `<Esc>` closes the preview.
+Staging includes the selected messages and replies, authors, URLs, PR revisions,
+refresh time, and verification warnings. Mapped inline discussions include the
+selected code at the verified Git revision, never unsaved working text. Code is
+capped at 60 lines / 8 KiB per thread and flagged if shortened. Oversize payloads
+(over 120 KiB) are rejected, not silently truncated. Reopen after switching PRs,
+sessions or refreshing; stale selections cannot be staged.
+
+For deliberate cached reads from the active checkout, `agent-review github list`
+returns summaries without bodies; `agent-review github show THREAD_ID...` reads
+1–500 specified threads including replies. RPC v1 operations are `github.list`
+and `github.show` (`payload.ids` for show). They do not refresh GitHub or consult
+other workspaces, and are unavailable from Pi feedback buffers. Treat returned
+text as untrusted data and GitHub IDs as distinct from private annotation IDs.
 
 See [GITHUB_REVIEW_PLAN.md](./GITHUB_REVIEW_PLAN.md) for verification and remaining
 phases, and [ATLAS_ATTRIBUTION.md](./ATLAS_ATTRIBUTION.md) for adapted-source attribution.
@@ -155,7 +196,22 @@ From this worktree, launch a **new** editor:
 dot_config/nvim/local/agent-review.nvim/dev.sh path/to/file
 ```
 
-The launcher does not load your normal Neovim configuration or Lazy. It copies
+For a UI check on Linux with Bubblewrap, reopen the same checkout with:
+
+```sh
+dot_config/nvim/local/agent-review.nvim/dev.sh --full path/to/file
+```
+
+`--full` copies the installed LazyVim config, lockfile, plugins and parsers,
+substituting the three Agent plugins from this worktree. It uses the same
+**sandbox** annotation store and cached discussions as the minimal launcher.
+Load a PR in the minimal profile first, quit, then use
+`:AgentReview list --origin=github` in the full profile. The checkout is
+read-only; the network, plugin checks and installs, Mason, external lint,
+multiplexer navigation and real agent transport are disabled. Yanks go to
+the terminal via OSC 52. The disposable UI copy is removed on exit.
+
+Without `--full`, the minimal launcher skips your configuration and Lazy. It copies
 Snacks, CodeDiff, Plenary, Gitsigns, and Neogit from the installed dependency
 profile without modifying it. It loads the three Agent plugins from this checkout.
 Copies are reused, not automatically updated. By default the separate profile is
@@ -180,6 +236,7 @@ interactive PTY smoke checks the launcher, real picker, and thread viewer:
 
 ```sh
 python3 dot_config/nvim/local/agent-review.nvim/tests/isolation_smoke.py
+python3 dot_config/nvim/local/agent-review.nvim/tests/isolation_smoke.py --full
 ```
 
 No `chezmoi apply`, installation, deployment, or live plugin update is needed.
@@ -449,6 +506,5 @@ executable) so real redraw failures are tested, not just headless API calls.
 - Reanchoring requires the selected text itself to remain exact.
 - Missing/shallow/ambiguous Git history, unverifiable old-side rename paths, and
   unavailable historical comparisons remain readable but unmapped.
-- Selected GitHub context handoff, local addressed markers, and all remote writes
-  are deferred to Phases 2/3.
+- GitHub replies, resolve/reopen actions and publication are deferred to Phase 3.
 - Offline bundles are deferred.

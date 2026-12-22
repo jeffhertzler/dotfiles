@@ -1,8 +1,9 @@
 # GitHub review integration plan
 
-Status: Phase 1 complete in the `github-review` worktree, fixture-tested and
-validated against real published reviews. It is **not deployed**. Phases 2 and 3
-have not started; deployment still requires separate approval.
+Status: Phases 1 and 2 implemented in the `github-review` worktree. GitHub
+reads have been checked against real published reviews; agent staging has been
+checked with mock transport only. **Not deployed.** Phase 3 has not started;
+deployment still requires separate approval.
 
 ## Goal
 
@@ -238,10 +239,23 @@ refresh without duplication or lost private notes, and make zero remote writes.
 
 ### 2. Hand selected discussion to Pi
 
-- Stage selected thread context through Agent Bridge with authors, URLs,
-  revision identity, and freshness warnings.
-- Offer deliberate read access through the existing `agent-review` CLI/RPC.
-- Allow a separate local addressed marker without changing GitHub resolution.
+- [x] `s` in a discussion or the review picker stages one or more GitHub
+  conversations. `<Tab>` selects multiple rows. Agent Bridge rechecks the
+  selection before paste, even if target selection was asynchronous. The
+  payload includes quoted messages, authors, URLs, revision identity, cached
+  freshness warnings and bounded excerpts of verified code only.
+- [x] `agent-review github list` and `agent-review github show THREAD_ID...`
+  expose deliberate, active-session-only cached reads through RPC v1.
+- [x] `a` in the viewer toggles a separate local addressed marker. Optional
+  `githubAddressed` in persistence v3 records per-session hashes of checkout,
+  host, repository, PR and thread identity. A refresh or cache clear does not
+  forget progress. No GitHub or private annotation state is changed.
+
+Validation: isolated fixtures, real Snacks picker selection and developer
+preview, mocked Agent Bridge paste/focus, and a disposable Atlas #75 run
+confirmed both published messages and the exact README.md range 164–172,
+with the local marker surviving restart and refresh. No real Pi conversation
+was contacted. A live handoff would require an explicitly disposable session.
 
 Exit: Pi can work from selected reviewer feedback without automatically posting,
 resolving, replacing composed input, or touching feedback-reader drafts.

@@ -214,6 +214,22 @@ local function deserialize_session(item, index, ids)
   }
 end
 
+local function valid_digest(digest)
+  return type(digest) == "string" and #digest == 64 and digest:match("^[0-9a-f]+$")
+end
+
+-- Optional v3 field. A PR need not be cached for its local markers to be valid.
+local function validate_addressed(addressed, session_by_id)
+  if type(addressed) ~= "table" or vim.islist(addressed) then return false end
+  for id, markers in pairs(addressed) do
+    if not session_by_id[id] or type(markers) ~= "table" or not next(markers) then return false end
+    for digest, value in pairs(markers) do
+      if not valid_digest(digest) or value ~= true then return false end
+    end
+  end
+  return true
+end
+
 local function decode(contents)
   local ok, document = pcall(vim.json.decode, contents)
   if not ok then
@@ -235,6 +251,10 @@ local function decode(contents)
     table.insert(annotations, annotation)
   end
 
+  if document.githubAddressed ~= nil and (document.schemaVersion ~= 3
+    or context ~= require("agent_review.context").ordinary()) then
+    return nil, "unexpected GitHub addressed markers in review state"
+  end
   if document.schemaVersion == 1 then
     return {
       annotations = annotations,
@@ -294,11 +314,14 @@ local function decode(contents)
       id_hashes = document.githubIdHashes
       if type(id_hashes) ~= "table" then return nil, "invalid GitHub ID index" end
       for digest, reserved in pairs(id_hashes) do
-        if type(digest) ~= "string" or #digest ~= 64 or not digest:match("^[0-9a-f]+$") or reserved ~= true then
+        if not valid_digest(digest) or reserved ~= true then
           return nil, "invalid GitHub ID index entry"
         end
       end
     end
+  end
+  if document.githubAddressed ~= nil and not validate_addressed(document.githubAddressed, session_by_id) then
+    return nil, "invalid GitHub addressed markers"
   end
   return {
     annotations = annotations,
@@ -306,6 +329,7 @@ local function decode(contents)
     active = active,
     github_snapshots = github_snapshots,
     github_id_hashes = id_hashes,
+    github_addressed = document.githubAddressed,
     migrated = document.schemaVersion ~= 3,
   }
 end
@@ -318,6 +342,7 @@ function M.load()
   if vim.fn.filereadable(path) ~= 1 then
     state.replace({})
     state.replace_github_snapshots({})
+    state.replace_github_addressed({})
     sessions.replace({}, {})
     needs_migration = false
     can_save = true
@@ -339,6 +364,7 @@ function M.load()
 
   state.replace(decoded.annotations)
   state.replace_github_snapshots(decoded.github_snapshots, decoded.github_id_hashes)
+  state.replace_github_addressed(decoded.github_addressed)
   if decoded.migrate_annotations then
     sessions.migrate_annotations(decoded.annotations)
   else
@@ -369,8 +395,10 @@ function M.save_now()
   for _, session in ipairs(stored_sessions) do
     table.insert(serialized_sessions, serialize_session(session))
   end
+  local addressed = state.github_addressed_markers()
   local document = {
     schemaVersion = 3,
+    githubAddressed = next(addressed) and addressed or nil,
     githubSnapshots = vim.deepcopy(state.github_snapshots()),
     githubIdHashes = next(state.github_id_hashes()) and state.github_id_hashes() or nil,
     columnConvention = "one-based-inclusive-utf-8-byte",

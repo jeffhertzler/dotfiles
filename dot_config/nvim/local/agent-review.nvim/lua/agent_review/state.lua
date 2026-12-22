@@ -4,6 +4,8 @@ local M = {}
 local annotations = {}
 local github_snapshots = {}
 local github_id_hashes = {}
+local github_thread_keys = {}
+local addressed = {}
 local next_id = 1
 local listeners = {}
 
@@ -83,20 +85,27 @@ end
 
 -- Keep a membership index, not old PRs or raw IDs. A cache clear or a
 -- different PR must not turn a displayed GitHub ID into a valid new RPC ID.
-local function remember_ids(snapshot)
+local function index_snapshot(snapshot)
   local function reserve(id)
     if type(id) == "string" then github_id_hashes[vim.fn.sha256(id)] = true end
   end
-  reserve(snapshot.pr.id)
-  reserve(snapshot.pr.repository_id)
+  local pr, keys = snapshot.pr, {}
+  reserve(pr.id)
+  reserve(pr.repository_id)
   for _, thread in ipairs(snapshot.threads) do
     reserve(thread.id)
+    -- Only the current snapshot indexes raw thread IDs. Durable per-session
+    -- markers outlive that cache, including changes of head/base or repo name.
+    keys[thread.id] = vim.fn.sha256(vim.json.encode({
+      snapshot.root or "", pr.hostname:lower(), pr.repository_id, pr.id, thread.id,
+    }))
     for _, message in ipairs(thread.messages) do
       reserve(message.id)
       reserve(message.review_id)
       reserve(message.reply_to)
     end
   end
+  return keys
 end
 
 function M.is_github_id(id)
@@ -108,7 +117,7 @@ function M.github_id_hashes()
 end
 
 function M.set_github_snapshot(session_id, snapshot)
-  if snapshot then remember_ids(snapshot) end
+  github_thread_keys[session_id] = snapshot and index_snapshot(snapshot) or nil
   github_snapshots[session_id] = vim.deepcopy(snapshot)
   notify_change()
 end
@@ -116,7 +125,41 @@ end
 function M.replace_github_snapshots(snapshots, id_hashes)
   github_snapshots = snapshots or {}
   github_id_hashes = id_hashes or {}
-  for _, snapshot in pairs(github_snapshots) do remember_ids(snapshot) end
+  github_thread_keys = {}
+  for id, snapshot in pairs(github_snapshots) do github_thread_keys[id] = index_snapshot(snapshot) end
+end
+
+function M.github_addressed(session_id, thread_id)
+  local keys, markers = github_thread_keys[session_id], addressed[session_id]
+  return keys and markers and markers[keys[thread_id]] == true or false
+end
+
+function M.set_github_addressed(session_id, thread_id, value)
+  local store = require("agent_review.context").ordinary()
+  if store.state ~= M then return false, "GitHub review is unavailable in Pi feedback" end
+  if type(value) ~= "boolean" then return false, "Addressed must be a boolean" end
+  local keys = github_thread_keys[session_id]
+  local key = keys and keys[thread_id]
+  local session = store.sessions.get(session_id)
+  if not key or not session or github_snapshots[session_id].root ~= session.root then
+    return false, "GitHub thread not found in the current session cache"
+  end
+  if store.persistence.status().load_failed then return false, "Review state failed to load; cannot save markers" end
+  if M.github_addressed(session_id, thread_id) == value then return true end
+
+  local markers = addressed[session_id] or {}
+  markers[key] = value or nil
+  addressed[session_id] = next(markers) and markers or nil
+  notify_change()
+  return true
+end
+
+function M.github_addressed_markers()
+  return addressed
+end
+
+function M.replace_github_addressed(markers)
+  addressed = markers or {}
 end
 
 function M.changed()
