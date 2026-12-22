@@ -6,7 +6,20 @@ local scope = require("agent_review.scope")
 
 local sessions = {}
 local active_by_workspace = {}
+local activations = {}
 local next_id = 1
+
+-- A captured action must stay invalid after switching away and back.
+local function set_active(workspace, id)
+  if active_by_workspace[workspace] ~= id then
+    active_by_workspace[workspace] = id
+    activations[workspace] = {}
+  end
+end
+
+function M.activation(workspace)
+  return activations[workspace]
+end
 
 local function now()
   return os.date("!%Y-%m-%dT%H:%M:%SZ")
@@ -80,10 +93,10 @@ function M.current(workspace_key)
     return active
   end
 
-  active_by_workspace[workspace_key] = nil
+  set_active(workspace_key, nil)
   local available = M.list(workspace_key)
   if available[1] then
-    active_by_workspace[workspace_key] = available[1].id
+    set_active(workspace_key, available[1].id)
     state.changed()
     return available[1]
   end
@@ -121,7 +134,7 @@ function M.create(opts)
   table.insert(sessions, session)
   update_next_id(session)
   if session.status ~= "archived" then
-    active_by_workspace[session.workspace] = session.id
+    set_active(session.workspace, session.id)
   end
   state.changed()
   return session
@@ -137,7 +150,7 @@ function M.activate(id)
     session.archived_at = nil
   end
   session.updated_at = now()
-  active_by_workspace[session.workspace] = session.id
+  set_active(session.workspace, session.id)
   state.changed()
   return session
 end
@@ -151,7 +164,7 @@ function M.archive(id)
   session.archived_at = now()
   session.updated_at = session.archived_at
   if active_by_workspace[session.workspace] == session.id then
-    active_by_workspace[session.workspace] = nil
+    set_active(session.workspace, nil)
   end
   state.changed()
   return session
@@ -237,6 +250,7 @@ end
 function M.replace(loaded_sessions, loaded_active)
   sessions = loaded_sessions or {}
   active_by_workspace = loaded_active or {}
+  activations = {}
   next_id = 1
   for _, session in ipairs(sessions) do
     update_next_id(session)
@@ -246,6 +260,7 @@ end
 function M.migrate_annotations(annotations)
   sessions = {}
   active_by_workspace = {}
+  activations = {}
   next_id = 1
   local by_workspace = {}
 

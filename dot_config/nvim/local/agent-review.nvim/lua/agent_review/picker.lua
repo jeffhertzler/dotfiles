@@ -138,13 +138,14 @@ function M.open(opts)
         local snapshot = vim.deepcopy(stored)
         local github = require("agent_review.github_review")
         local mapped = github.maps(session_id)
+        local checkout = opts.all and (snapshot.root or sessions.get(session_id).file) or nil
+        local origin_label = checkout and string.format("GitHub %s #%d · %s", snapshot.pr.repository, snapshot.pr.number, checkout) or "GitHub"
         for _, thread in ipairs(snapshot.threads) do
           local mapping = mapped and mapped.threads[thread.id]
           local has_location = mapping and mapping.mapped
           local state_label = github.thread_state(thread)
           local mapping_label = not mapped and thread.kind == "inline" and "checking location"
             or (has_location and "mapped" or "unmapped")
-          local checkout_label = opts.all and (" · " .. (snapshot.root or sessions.get(session_id).file)) or ""
           local addressed = context.state.github_addressed(session_id, thread.id)
           local matches = not opts.state or (opts.state == "unmapped" and not has_location)
             or (opts.state == "addressed" and addressed) or (opts.state == "unaddressed" and not addressed)
@@ -157,7 +158,6 @@ function M.open(opts)
             and not first.body:find("%S")
           if matches and not empty_review and (not opts.thread_ids or opts.thread_ids[thread.id]) then
             has_threads = true
-            local origin_label = opts.all and string.format("GitHub %s #%d%s", snapshot.pr.repository, snapshot.pr.number, checkout_label) or "GitHub"
             local location = thread.location and thread.location.path or ""
             if thread.kind == "inline" then
               local line = thread.location and (thread.location.line or thread.location.original_line)
@@ -177,6 +177,7 @@ function M.open(opts)
             local status = label:sub(2, -2):gsub(" · checking location", "")
             table.insert(items, { snapshot = snapshot, thread = thread, session_id = session_id,
               subject = subject, replies = count, summary = summary, status = status, addressed = addressed,
+              checkout = checkout,
               text = label .. " " .. byline .. "  " .. summary })
           end
         end
@@ -229,6 +230,12 @@ function M.open(opts)
     local function format(item)
       if not item.thread then return { { item.text } } end
       local chunks = { { item.subject, "SnacksPickerFile" } }
+      if item.checkout then
+        local pr = item.snapshot.pr
+        local checkout = vim.fn.fnamemodify(item.checkout, ":~")
+        chunks[#chunks + 1] = { string.format("  %s #%d · %s", pr.repository, pr.number, checkout), "Comment" }
+      end
+      if item.thread.resolved then chunks[#chunks + 1] = { " resolved", "DiagnosticOk" } end
       if item.addressed then chunks[#chunks + 1] = { " ✓", "DiagnosticOk" } end
       if item.thread.outdated then chunks[#chunks + 1] = { " outdated", "DiagnosticWarn" } end
       if item.replies ~= "" then chunks[#chunks + 1] = { item.replies, "Comment" } end

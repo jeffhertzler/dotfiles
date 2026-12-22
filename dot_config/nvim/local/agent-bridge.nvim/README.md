@@ -56,7 +56,10 @@ agent.target.clear()
 ```
 
 `send` is the raw transport boundary used by Agent Review. Supported options
-include `submit`, `switch_to_target`, and `interactive_prompt`.
+include `submit`, `switch_to_target`, and `interactive_prompt`. For a guarded
+handoff, `before_send` must still return true after target selection. Bridge
+rechecks the selected agent and requires bracketed paste in tmux; a stale
+selection cancels instead of pasting or copying.
 
 ## Shared input
 

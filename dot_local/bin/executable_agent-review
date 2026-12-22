@@ -34,6 +34,11 @@ discover_server() {
     return
   fi
 
+  if [[ -n $server && $command == github ]]; then
+    printf 'agent-review: selected Neovim server unavailable; refusing to read another editor\n' >&2
+    return 1
+  fi
+
   # Prefer the same exact active target used by external Yazi and LazyGit.
   # Agent Review additionally supports a unique-server fallback because agents
   # can invoke it outside the terminal that launched Neovim.

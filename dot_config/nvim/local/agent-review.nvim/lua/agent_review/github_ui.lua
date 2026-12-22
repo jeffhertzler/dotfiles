@@ -64,7 +64,8 @@ function M.preview(ctx)
   if row.thread then
     preview:set_title(M.subject(row.thread))
     local lines = M.messages(row.thread)
-    vim.list_extend(lines, { "", row.status })
+    local refreshed = row.snapshot.completed_at:gsub("T", " "):gsub("Z$", " UTC")
+    vim.list_extend(lines, { "", row.status, row.snapshot.pr.title:gsub("%c", " "), "Refreshed " .. refreshed })
     preview:set_lines(lines)
   else
     preview:set_title("Private note")

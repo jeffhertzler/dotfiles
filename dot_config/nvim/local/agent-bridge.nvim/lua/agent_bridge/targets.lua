@@ -150,6 +150,14 @@ local function find_candidate(items, target)
   end
 end
 
+-- The list used to populate a picker can be stale by the time it closes.
+function M.still_available(target)
+  local items = candidates()
+  local current = items and find_candidate(items, target)
+  return current and current.agent == target.agent and current.agent_pid == target.agent_pid
+    and current.foreground_pid == target.foreground_pid
+end
+
 local function no_candidates_message()
   if M.in_herdr() then
     return "no coding agent found in the current Herdr workspace"

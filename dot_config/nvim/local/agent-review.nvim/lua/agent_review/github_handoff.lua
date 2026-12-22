@@ -14,7 +14,10 @@ function M.bind(id, win)
   local store = contexts.ordinary()
   win = win or vim.api.nvim_get_current_win()
   if not vim.api.nvim_win_is_valid(win) then return nil end
-  return { id = id, win = win, buf = vim.api.nvim_win_get_buf(win), session = store.sessions.get(id),
+  local session = store.sessions.get(id)
+  if not session then return nil end
+  return { id = id, win = win, buf = vim.api.nvim_win_get_buf(win), session = session,
+    activation = store.sessions.activation(session.workspace),
     snapshot = store.state.github_snapshot(id) }
 end
 
@@ -25,6 +28,7 @@ local function valid(ref)
   if not ref or not ref.session or not ref.snapshot or ref.win ~= owner or contexts.metadata() or contexts.metadata(ref.buf)
     or not vim.api.nvim_win_is_valid(ref.win) or vim.api.nvim_win_get_buf(ref.win) ~= ref.buf
     or ref.session.status == "archived" or require("agent_review.scope").current(ref.buf) ~= ref.session.workspace
+    or store.sessions.activation(ref.session.workspace) ~= ref.activation
     or store.sessions.active(ref.session.workspace) ~= ref.session or store.state.github_snapshot(ref.id) ~= ref.snapshot then
     return reject("Review session, checkout or discussion changed. Reopen the thread in its active session.")
   end

@@ -25,6 +25,17 @@ MOCK
 chmod +x "$tmp/nvim"
 run() { env -i HOME="$tmp" PATH="$tmp" NVIM_SERVER=fixture bash "$cli" github "$@"; }
 
+# A dead target must not redirect cached reads to another healthy editor.
+mkdir -p "$tmp/.local/lib"
+printf '%s\n' 'nvim_target_resolve() { NVIM_TARGET_SERVER=fixture; }' > "$tmp/.local/lib/nvim-target.sh"
+if env -i HOME="$tmp" PATH="$tmp" bash "$cli" --server dead github list > "$tmp/output" 2>"$tmp/error"; then exit 1; fi
+[[ ! -s $tmp/output ]]
+grep -q 'selected Neovim server unavailable' "$tmp/error"
+if env -i HOME="$tmp" PATH="$tmp" NVIM_SERVER=dead bash "$cli" github show THREAD_1 > "$tmp/output" 2>"$tmp/error"; then exit 1; fi
+[[ ! -s $tmp/output ]]
+grep -q 'selected Neovim server unavailable' "$tmp/error"
+env -i HOME="$tmp" PATH="$tmp" bash "$cli" github list | jq -e '.operation == "github.list"' >/dev/null
+
 run list | jq -e '. == {operation:"github.list",payload:{schemaVersion:1}}' >/dev/null
 run show THREAD_2 THREAD_1 | jq -e '. == {operation:"github.show",payload:{schemaVersion:1,ids:["THREAD_2","THREAD_1"]}}' >/dev/null
 if run show unknown > "$tmp/error"; then exit 1; fi

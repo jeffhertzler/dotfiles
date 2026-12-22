@@ -34,18 +34,11 @@ local function load()
 end
 load()
 vim.api.nvim_buf_set_lines(source, 1, 2, false, { "unsaved secret" })
-local targets, util = require("agent_bridge.targets"), require("agent_bridge.util")
 local sent, pending, defer = {}, nil, false
-targets.in_herdr = function() return true end
-targets.resolve = function(_, done)
-  if defer then pending = done else done({ pane_id = "mock-pi" }) end
-end
-util.run = function() error("no real transport") end
-util.herdr = function(kind, action, pane, text)
-  assert(pane == "mock-pi")
-  if kind == "pane" and action == "send-text" then
-    assert(vim.startswith(text, "\27[200~") and vim.endswith(text, "\27[201~"))
-    local body = text:sub(7, -7)
+require("agent_bridge").send = function(body, opts)
+  assert(opts.submit == false and opts.switch_to_target == true and opts.context_kind == "github_review")
+  local function paste()
+    if not opts.before_send() then return end
     assert(not body:find("\27", 1, true) and not body:find("\194\155", 1, true))
     assert(not body:find("private note", 1, true) and not body:find("unsaved secret", 1, true))
     assert(not body:find("not selected", 1, true) and not body:find("unpublished", 1, true))
@@ -54,12 +47,10 @@ util.herdr = function(kind, action, pane, text)
     assert(not body:find("\n## Fake heading", 1, true) and not body:find("\r", 1, true))
     assert(body:find(pr.url, 1, true) and body:find(head, 1, true) and body:find(base, 1, true))
     assert(body:find("Cached", 1, true) and not body:find('"thread_id":', 1, true))
-    sent[#sent + 1] = { text = body }
-  else
-    assert(kind == "agent" and action == "focus" and not text, "must never submit or replace input")
-    sent[#sent].focused = true
+    sent[#sent + 1] = { text = body, focused = opts.switch_to_target }
   end
-  return ""
+  if defer then pending = paste else paste() end
+  return true
 end
 local picker
 package.loaded.snacks = { picker = function(opts) picker = opts end }
@@ -119,7 +110,7 @@ defer = true
 stage(remote, { items[1] })
 assert(pending)
 load()
-pending({ pane_id = "mock-pi" })
+pending()
 pending = nil
 stage(remote, { items[1] })
 remote.confirm({ close = function() end }, items[1])
@@ -137,6 +128,9 @@ local other = assert(review.session.create("different"))
 stage(remote, { remote.items[1] })
 assert(not pending and review.session.current().id == other.id)
 assert(review.session.activate(session.id))
+stage(remote, { remote.items[1] })
+assert(not pending and #sent == 3, "switching back must not revive an old selection")
+remote = list("--origin=github")
 vim.b[source].pi_feedback = { feedbackDirectory = root .. "/feedback" }
 stage(remote, { remote.items[1] })
 assert(not pending and #sent == 3)

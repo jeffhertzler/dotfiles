@@ -1,8 +1,8 @@
 # GitHub review integration plan
 
 Status: Phases 1 and 2 implemented in the `github-review` worktree. GitHub
-reads have been checked against real published reviews; agent staging has been
-checked with mock transport only. **Not deployed.** Phase 3 has not started;
+reads have been checked against real published reviews; staging has been tested
+with disposable Pi over tmux and mocked Herdr. **Not deployed.** Phase 3 has not started;
 deployment still requires separate approval.
 
 ## Goal
@@ -254,8 +254,12 @@ refresh without duplication or lost private notes, and make zero remote writes.
 Validation: isolated fixtures, real Snacks picker selection and developer
 preview, mocked Agent Bridge paste/focus, and a disposable Atlas #75 run
 confirmed both published messages and the exact README.md range 164–172,
-with the local marker surviving restart and refresh. No real Pi conversation
-was contacted. A live handoff would require an explicitly disposable session.
+with the local marker surviving restart and refresh. In an isolated tmux
+server with networking disabled, the discussion and multi-select picker
+both staged fixture reviews into disposable Pi. The expanded editor draft
+matched the payload byte for byte at the cursor, preserving the existing
+prefix and suffix, switching focus and never submitting. Herdr transport
+remains mock-tested; no working conversation was contacted.
 
 Exit: Pi can work from selected reviewer feedback without automatically posting,
 resolving, replacing composed input, or touching feedback-reader drafts.

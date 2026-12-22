@@ -21,9 +21,32 @@ end
 -- the last boundary before pasting or falling back to the clipboard.
 local function resolve(opts, done, callback)
   targets.resolve({}, function(target, err)
-    if opts.before_send and not opts.before_send() then done(false); return end
+    if opts.before_send then
+      if not opts.before_send() then done(false); return end
+      if target and not targets.still_available(target) then
+        vim.notify("Agent target changed; nothing staged", vim.log.levels.WARN)
+        done(false)
+        return
+      end
+    end
     callback(target, err)
   end)
+end
+
+-- Check inside tmux as well: -p alone silently falls back to unbracketed
+-- input if the selected agent has exited. Never interpolate message text.
+local function guarded_paste(target, message)
+  local pane, agent = target.pane_id, target.agent
+  if not pane:match("^%%%d+$") or not agent:match("^[%w_.+%-]+$") then return false end
+  local name = "bridge-" .. vim.fn.getpid() .. "-" .. vim.uv.hrtime()
+  local ready = "#{&&:#{bracket_paste_flag},#{==:#{pane_current_command}," .. agent .. "}}"
+  local result = vim.fn.system({
+    "tmux", "load-buffer", "-b", name, "-", ";", "if-shell", "-F", "-t", pane, ready,
+    "paste-buffer -d -p -b " .. name .. " -t " .. pane, "display-message -p cancelled",
+  }, message)
+  if vim.v.shell_error == 0 and result == "" then return true end
+  util.run({ "tmux", "delete-buffer", "-b", name })
+  return false
 end
 
 local function send_to_tmux(message, opts, done)
@@ -47,26 +70,36 @@ local function send_to_tmux(message, opts, done)
       return
     end
 
-    local temp_file = vim.fn.tempname()
-    local file = io.open(temp_file, "w")
-    if not file then
-      copy_to_clipboard(message)
-      vim.notify("failed to create temp file, copied to clipboard", vim.log.levels.ERROR)
-      done(false)
-      return
+    local ok
+    if opts.before_send then
+      ok = guarded_paste(target, message)
+      if not ok then
+        vim.notify("Agent unavailable or bracketed paste disabled; staging cancelled", vim.log.levels.WARN)
+        done(false)
+        return
+      end
+    else
+      local temp_file = vim.fn.tempname()
+      local file = io.open(temp_file, "w")
+      if not file then
+        copy_to_clipboard(message)
+        vim.notify("failed to create temp file, copied to clipboard", vim.log.levels.ERROR)
+        done(false)
+        return
+      end
+      file:write(message)
+      file:close()
+
+      local paste_cmd = string.format(
+        "tmux load-buffer %s \\; paste-buffer -p -t %s \\; delete-buffer",
+        vim.fn.shellescape(temp_file),
+        vim.fn.shellescape(target.pane_id)
+      )
+      vim.fn.system(paste_cmd)
+      vim.fn.delete(temp_file)
+
+      ok = vim.v.shell_error == 0
     end
-    file:write(message)
-    file:close()
-
-    local paste_cmd = string.format(
-      "tmux load-buffer %s \\; paste-buffer -p -t %s \\; delete-buffer",
-      vim.fn.shellescape(temp_file),
-      vim.fn.shellescape(target.pane_id)
-    )
-    vim.fn.system(paste_cmd)
-    vim.fn.delete(temp_file)
-
-    local ok = vim.v.shell_error == 0
     if ok and submit then
       ok = tmux_send_keys(target.pane_id, "Enter")
     end
