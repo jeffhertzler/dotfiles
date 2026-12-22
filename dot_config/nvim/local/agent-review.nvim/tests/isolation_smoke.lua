@@ -56,6 +56,7 @@ local function check()
           assert(vim.v.errmsg == "", vim.v.errmsg)
         end
         local active = assert(require("snacks").picker.get()[1], "real picker did not open")
+        assert(review.github.current().pr.number == 7, "use the picker's owner checkout")
         assert(vim.wait(1500, function()
           local buf = active.preview.win.buf
           return buf and vim.api.nvim_buf_is_valid(buf)

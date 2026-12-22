@@ -106,7 +106,13 @@ function M.open(opts)
   local sessions = context.sessions
   -- false pins the absence of a workspace too. Never infer it from picker focus.
   if opts._scope == nil then
-    opts._scope = not opts.all and (opts.scope or scope.current(opts.bufnr)) or false
+    if opts.all then
+      opts._scope = false
+    elseif opts.origin == "local" or context ~= require("agent_review.context").ordinary() then
+      opts._scope = opts.scope or scope.current(opts.bufnr) or false
+    else
+      opts._scope = opts.scope or scope.github(opts.bufnr, owner_win) or false
+    end
   end
   local scope_key = opts._scope or nil
   local active_session = opts.session and sessions.get(opts.session)
@@ -266,6 +272,13 @@ function M.open(opts)
       format = has_threads and format or "text",
       preview = has_threads and ui.preview or nil,
       focus = "list",
+      on_show = has_threads and function(picker)
+        -- Resolving the current PR while browsing must use the window that
+        -- opened this picker, not an arbitrary visible code buffer.
+        for _, pane in ipairs({ picker.list, picker.input }) do
+          vim.b[pane.win.buf].agent_review_picker_owner = owner_win
+        end
+      end or nil,
       layout = has_threads and { config = hints } or { preset = "select", preview = false },
       actions = {
         stage_threads = has_threads and stage_threads or nil,

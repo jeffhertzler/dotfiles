@@ -88,8 +88,11 @@ All command interactions live under one command with completion:
 :AgentReview list --state=unaddressed
 ```
 
-Open a code buffer first. The PR is bound to the active local review session and
-checkout; an initial session is created when needed. Without a URL, discovery
+Press `Space r g o` from a project file, an empty buffer, or the Snacks dashboard.
+A file or diff uses its own checkout. From an empty buffer or dashboard the
+current window's working directory (`:pwd`) determines the checkout, even if
+a different project is open in another window. The PR uses the checkout's
+active review session, creating one when needed. Without a URL, discovery
 uses the current branch's configured push/upstream repository and exact remote
 head branch, including forks. Multiple candidates require an explicit choice;
 ambiguous Git configurations need an explicit URL. HTTPS URLs support GitHub

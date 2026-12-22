@@ -29,6 +29,35 @@ function M.current(bufnr)
   return key(context.root, context.path)
 end
 
+-- Branch review belongs to the focused window, not the most recently used
+-- code buffer elsewhere. A dashboard/empty buffer can own a checkout, but
+-- must never become an annotation target or a file-backed review session.
+function M.github(bufnr, winid)
+  if not bufnr or bufnr == 0 then bufnr = vim.api.nvim_get_current_buf() end
+  local contexts = require("agent_review.context")
+  if not vim.api.nvim_buf_is_valid(bufnr) or contexts.metadata(bufnr) then return nil end
+  local viewer = vim.b[bufnr].agent_review_github
+  local owner = viewer and viewer.owner_win or vim.b[bufnr].agent_review_picker_owner
+  if owner then
+    if not vim.api.nvim_win_is_valid(owner) then return nil end
+    winid = owner
+    bufnr = vim.api.nvim_win_get_buf(winid)
+    if contexts.metadata(bufnr) then return nil end
+  end
+  local context = target.context_for_buffer(bufnr)
+  if context and context.path then return key(context.root, context.path), context end
+  local options = vim.bo[bufnr]
+  local blank = vim.api.nvim_buf_get_name(bufnr) == "" and (options.buftype == ""
+    or (options.buftype == "nofile" and options.filetype == ""))
+  if not blank and options.filetype ~= "snacks_dashboard" then return nil end
+  winid = winid or vim.api.nvim_get_current_win()
+  if not vim.api.nvim_win_is_valid(winid) or vim.api.nvim_win_get_buf(winid) ~= bufnr then return nil end
+  local cwd = vim.fn.getcwd(winid)
+  local root = cwd ~= "" and vim.fs.root(cwd, ".git")
+  if not root then return nil end
+  return key(root), { root = root, backend = "git", from_cwd = true }
+end
+
 function M.list(scope_key, context)
   if context and context.closed then return {} end
   local store = context and context.state or state

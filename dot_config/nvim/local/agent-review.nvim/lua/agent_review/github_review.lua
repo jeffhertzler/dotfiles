@@ -2,17 +2,30 @@
 local M = {}
 local pending, generations, prepared = {}, {}, {}
 local function notify(message, level) vim.notify(message, level or vim.log.levels.WARN, { title = "Agent Review" }) end
-local function current(opts)
+local scope = require("agent_review.scope")
+local function current(opts, create)
   opts = opts or {}
   local contexts = require("agent_review.context")
   if contexts.metadata(opts.bufnr) then return nil, "GitHub review is unavailable in Pi feedback buffers" end
   local store = contexts.ordinary()
-  local workspace = require("agent_review.scope").current(opts.bufnr)
-  local session
-  if opts.session_id then session = store.sessions.get(opts.session_id)
-  else session = store.sessions.current(workspace) end
-  if not session then return nil, "Open a code buffer with a review session first" end
-  return { store = store, session = session }
+  local session, context
+  if opts.session_id then
+    session = store.sessions.get(opts.session_id)
+  else
+    local workspace
+    workspace, context = scope.github(opts.bufnr, opts.winid)
+    if not workspace then return nil, "Open a project file or :cd into a Git checkout first" end
+    session = store.sessions.current(workspace)
+    if not session and create then
+      session = store.sessions.create({
+        workspace = workspace, root = context.root, backend = context.backend,
+        file = not context.root and context.path or nil,
+        base_revision = context.base_revision, target_revision = context.target_revision,
+      })
+    end
+  end
+  if not session then return nil, "No active review session; use :AgentReview github open first" end
+  return { store = store, session = session, from_cwd = context and context.from_cwd }
 end
 
 function M.current(opts)
@@ -49,11 +62,7 @@ end
 
 function M.open(url, opts, callback)
   opts = opts or {}
-  local origin, err = current(opts)
-  if not origin and not opts.session_id and not require("agent_review.context").metadata(opts.bufnr) then
-    local session = require("agent_review").session.create()
-    if session then origin, err = current(opts) end
-  end
+  local origin, err = current(opts, true)
   if not origin then
     if callback then callback(false, err) else notify(err) end
     return nil
@@ -65,8 +74,8 @@ function M.open(url, opts, callback)
   local generation = generations[id]
   if pending[id] then pending[id].cancel() end
   local function valid()
-    local active = store.sessions.current(session.workspace)
-    return generations[id] == generation and active and active.id == id
+    if origin.from_cwd and scope.github(owner_buf, owner_win) ~= session.workspace then return false end
+    return generations[id] == generation and store.sessions.active(session.workspace) == session
   end
   local function failure(message)
     if callback then callback(false, message) else notify(message .. "; cached comments retained", vim.log.levels.ERROR) end
