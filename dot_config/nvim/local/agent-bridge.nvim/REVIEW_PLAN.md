@@ -514,8 +514,8 @@ The proposed implementation is detailed in
 It starts with reading other reviewers' published comments in the existing UI,
 then adds selected context for Pi and explicit remote actions. Adapt selected
 MIT-licensed Atlas request/mapping code through `gh`; do not install Atlas or
-adopt its separate notes store. Reads and selected handoff are implemented in
-`github-review` but not deployed; remote actions remain deferred.
+adopt its separate notes store. Reads and selected handoff are supported;
+remote actions remain deferred.
 
 - [x] Read GitHub PR threads, replies, and general discussion with remote identity.
 - [x] Display comments at verified revisions; retain unmapped/outdated discussions.

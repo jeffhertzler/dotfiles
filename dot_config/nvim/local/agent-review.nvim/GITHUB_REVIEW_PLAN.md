@@ -1,9 +1,9 @@
 # GitHub review integration plan
 
-Status: Phases 1 and 2 implemented in the `github-review` worktree. GitHub
+Status: Phases 1 and 2 are part of the normal Neovim configuration. GitHub
 reads have been checked against real published reviews; staging has been tested
-with disposable Pi over tmux and mocked Herdr. **Not deployed.** Phase 3 has not started;
-deployment still requires separate approval.
+with disposable Pi over tmux and mocked Herdr. Phase 3 has not started.
+GitHub access remains read-only.
 
 ## Goal
 
@@ -209,8 +209,8 @@ tests enforce read counts rather than machine-specific timing thresholds.
 Live navigation used an explicit object fetch into a disposable Git repository,
 not an installation of Atlas or a checkout change. The developer launcher preserves
 `GH_CONFIG_DIR`; this fixed the initial isolated-profile auth/rate-limit blocker.
-No normal editor RPC, real annotation/feedback file changes, deployment, push,
-merge, test PR creation, or remote mutation occurred.
+This validation used no normal editor RPC, real annotation/feedback file changes,
+deployment, push, merge, test PR creation, or remote mutation.
 
 Conservative mapping limits are deliberate: shallow/ambiguous/missing history,
 unverifiable original rename paths, outdated old-side comparison bases, edited or

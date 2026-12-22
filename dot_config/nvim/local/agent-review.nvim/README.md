@@ -67,7 +67,7 @@ All command interactions live under one command with completion:
 
 `:AgentReview` with no arguments opens the active review picker.
 
-## GitHub review (Phases 1–2, read-only on GitHub and undeployed)
+## GitHub review (Phases 1–2, read-only on GitHub)
 
 ```vim
 :AgentReview github open

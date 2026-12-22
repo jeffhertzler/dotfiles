@@ -1,7 +1,7 @@
 # Agent Review stability checkpoint
 
-This file records the supported local workflow and undeployed read-only GitHub
-Phase 1 integration.
+This file records the supported local workflow, read-only GitHub reviews,
+and selected discussion handoff to Pi.
 
 ## Supported user behavior
 
