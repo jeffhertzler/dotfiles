@@ -15,6 +15,7 @@ data="$run/data/$appname"
 mkdir -p "$config/local" "$data/site/queries" "$run"/{cache,home,tmp}
 cp -aL --reflink=auto "$normal_config"/{init.lua,lua,lazyvim.json,lazy-lock.json} "$config/"
 cp -aL --reflink=auto "$local_root"/agent-{bridge,diff,review}.nvim "$config/local/"
+cp -L "$local_root/../lua/plugins/agent-review.lua" "$config/lua/plugins/agent-review.lua"
 cp -aL --reflink=auto "$normal_data/lazy" "$data/"
 for dir in lazy-rocks site/parser site/parser-info; do
   if [[ -d "$normal_data/$dir" ]]; then cp -aL --reflink=auto "$normal_data/$dir" "$data/$dir"; fi

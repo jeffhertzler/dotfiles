@@ -20,6 +20,12 @@ the broader architecture.
 | `<leader>re` | Edit the annotation at the cursor |
 | `<leader>rl` | Open the active-session picker |
 | `<leader>rt` | Read the GitHub thread at the cursor, including replies |
+| `<leader>rn` / `<leader>rp` | Read the next / previous GitHub discussion |
+| `<leader>rgo` | Discover the current branch's PR |
+| `<leader>rgr` | Refresh the cached PR |
+| `<leader>rgl` | List GitHub discussions |
+| `<leader>rga` / `<leader>rgn` | List locally addressed / unaddressed discussions |
+| `<leader>rgc` | Clear the cached PR after confirmation |
 | `<leader>rs` | Stage active-session private feedback for an agent |
 
 The picker uses `<CR>` to navigate, `e` to edit, `r` to resolve/reopen, and `d`
@@ -68,6 +74,8 @@ All command interactions live under one command with completion:
 :AgentReview github open https://github.com/OWNER/REPO/pull/NUMBER
 :AgentReview github refresh
 :AgentReview github thread
+:AgentReview github next
+:AgentReview github previous
 :AgentReview github navigate [THREAD_ID]
 :AgentReview github clear-cache
 :AgentReview list --origin=github
@@ -94,6 +102,13 @@ attached to. A single thread opens directly with its replies; if several overlap
 only those conversations appear in the picker. `q` or `<Esc>` returns to the
 same line. The shortcut is buffer-local and won't replace an existing mapping;
 `:AgentReview github thread` does the same thing.
+
+Use `Space r n` and `Space r p` from code or the discussion popup to step
+through cached GitHub discussions across files, wrapping at either end. From
+code, navigation starts relative to the inline thread under the cursor, or
+at the first/last discussion otherwise. Opening a filtered picker row keeps
+navigation within that session's filtered list. The source stays put until
+you explicitly jump with Enter. Bare `n` and `p` keep their normal meanings.
 
 The picker uses your Snacks layout when GitHub discussions are present.
 Moving through the results previews each conversation or private note.

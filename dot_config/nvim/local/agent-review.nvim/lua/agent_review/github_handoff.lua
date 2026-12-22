@@ -21,7 +21,7 @@ function M.bind(id, win)
     snapshot = store.state.github_snapshot(id) }
 end
 
-local function valid(ref)
+function M.valid(ref)
   local store = contexts.ordinary()
   local viewer = vim.b.agent_review_github
   local owner = viewer and viewer.owner_win or vim.api.nvim_get_current_win()
@@ -36,7 +36,7 @@ local function valid(ref)
 end
 
 function M.toggle(ref, id)
-  if not valid(ref) then return nil end
+  if not M.valid(ref) then return nil end
   local state = contexts.ordinary().state
   local addressed = not state.github_addressed(ref.id, id)
   local ok, err = state.set_github_addressed(ref.id, id, addressed)
@@ -128,7 +128,7 @@ local function payload(ref, selected, maps)
 end
 
 function M.stage(ref, ids)
-  if not valid(ref) then return false end
+  if not M.valid(ref) then return false end
   if #ids == 0 then return reject("Select a GitHub discussion first") end
   local by_id, selected = {}, {}
   for _, thread in ipairs(ref.snapshot.threads) do by_id[thread.id] = thread end
@@ -141,7 +141,7 @@ function M.stage(ref, ids)
     if vim.api.nvim_get_current_win() ~= win or vim.api.nvim_get_current_buf() ~= buf then
       return reject("Editor focus changed; GitHub staging cancelled")
     end
-    return valid(ref)
+    return M.valid(ref)
   end
   local function ready(maps)
     if not guard() then return false end

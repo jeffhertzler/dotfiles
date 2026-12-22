@@ -569,6 +569,7 @@ API.github = {
   current = function(opts) return require("agent_review.github_review").current(opts) end,
   mapping = function(id, opts, done) return require("agent_review.github_review").mapping(id, opts, done) end,
   thread = function() return require("agent_review.github_review").thread() end,
+  step = function(direction) return require("agent_review.github_review").step(direction) end,
   navigate = function(id, opts, done) return require("agent_review.github_review").navigate(id, opts, done) end,
   clear_cache = function(opts) return require("agent_review.github_review").clear_cache(opts) end,
 }

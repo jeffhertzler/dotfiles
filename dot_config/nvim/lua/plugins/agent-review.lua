@@ -1,11 +1,34 @@
 return {
   {
+    "folke/which-key.nvim",
+    opts = { spec = {
+      { "<leader>r", group = "review", mode = { "n", "x" } },
+      { "<leader>rg", group = "GitHub review" },
+    } },
+  },
+  {
     dir = vim.fn.stdpath("config") .. "/local/agent-review.nvim",
     name = "agent-review.nvim",
     main = "agent_review",
     lazy = false,
     opts = {},
     keys = {
+      { "<leader>rn", "<cmd>AgentReview github next<cr>", desc = "Next GitHub discussion" },
+      { "<leader>rp", "<cmd>AgentReview github previous<cr>", desc = "Previous GitHub discussion" },
+      { "<leader>rgo", "<cmd>AgentReview github open<cr>", desc = "Open current branch's PR" },
+      { "<leader>rgr", "<cmd>AgentReview github refresh<cr>", desc = "Refresh cached PR" },
+      { "<leader>rgl", "<cmd>AgentReview list --origin=github<cr>", desc = "List GitHub discussions" },
+      { "<leader>rga", "<cmd>AgentReview list --origin=github --state=addressed<cr>", desc = "Addressed locally" },
+      { "<leader>rgn", "<cmd>AgentReview list --origin=github --state=unaddressed<cr>", desc = "Not addressed locally" },
+      {
+        "<leader>rgc",
+        function()
+          if vim.fn.confirm("Clear the cached PR for this review session?", "&Clear\n&Cancel", 2) == 1 then
+            require("agent_review").github.clear_cache()
+          end
+        end,
+        desc = "Clear cached PR",
+      },
       {
         "<leader>ra",
         function()

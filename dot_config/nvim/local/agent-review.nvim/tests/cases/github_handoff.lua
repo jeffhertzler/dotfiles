@@ -114,6 +114,7 @@ pending()
 pending = nil
 stage(remote, { items[1] })
 remote.confirm({ close = function() end }, items[1])
+assert(not review.github.step(1), "an old picker must not revive a stale binding")
 key("a"); key("s"); key("q")
 assert(not pending and #sent == 3 and state.github_addressed(session.id, "THREAD_1"))
 remote = list("--origin=github")

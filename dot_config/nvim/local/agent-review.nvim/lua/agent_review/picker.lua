@@ -151,12 +151,8 @@ function M.open(opts)
             or (opts.state == "addressed" and addressed) or (opts.state == "unaddressed" and not addressed)
             or (opts.state == "outdated" and thread.outdated)
             or opts.state == state_label
-          -- GitHub also creates a review for an inline-only comment or reply.
-          -- Hide the empty wrapper here, not in the published snapshot.
           local first = thread.messages[1]
-          local empty_review = thread.kind == "review" and thread.review_state == "COMMENTED"
-            and not first.body:find("%S")
-          if matches and not empty_review and (not opts.thread_ids or opts.thread_ids[thread.id]) then
+          if matches and github.visible(thread) and (not opts.thread_ids or opts.thread_ids[thread.id]) then
             has_threads = true
             local location = thread.location and thread.location.path or ""
             if thread.kind == "inline" then
@@ -203,8 +199,12 @@ function M.open(opts)
   end
   local function open_item(item)
     if item.thread then
+      local sequence = {}
+      for _, row in ipairs(items) do
+        if row.thread and row.session_id == item.session_id then sequence[#sequence + 1] = row.thread end
+      end
       require("agent_review.github_review").view(item.snapshot, item.thread,
-        { session_id = item.session_id, winid = owner_win, binding = bindings[item.session_id] })
+        { session_id = item.session_id, winid = owner_win, binding = bindings[item.session_id], sequence = sequence })
     else navigate(tabpage, item.annotation) end
   end
 

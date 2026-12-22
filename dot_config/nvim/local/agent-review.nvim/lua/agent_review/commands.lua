@@ -33,13 +33,15 @@ local function dispatch(api, command)
     if args[2] == "open" then remote.open(args[3])
     elseif args[2] == "refresh" then remote.refresh()
     elseif args[2] == "thread" then remote.thread()
+    elseif args[2] == "next" then remote.step(1)
+    elseif args[2] == "previous" then remote.step(-1)
     elseif args[2] == "clear-cache" then remote.clear_cache()
     elseif args[2] == "navigate" then
       local viewer = vim.b.agent_review_github
       local id = args[3] or (viewer and viewer.thread_id)
       if id then remote.navigate(id, viewer and { session_id = viewer.session_id, winid = viewer.owner_win, viewer_win = vim.api.nvim_get_current_win(), expected_pr = viewer.expected_pr } or {})
       else notify("Usage: :AgentReview github navigate THREAD_ID", vim.log.levels.WARN) end
-    else notify("Usage: :AgentReview github open [URL] | refresh | thread | navigate [THREAD_ID] | clear-cache", vim.log.levels.WARN) end
+    else notify("Usage: :AgentReview github open [URL] | refresh | thread | next | previous | navigate [THREAD_ID] | clear-cache", vim.log.levels.WARN) end
   elseif action == "add" then
     if args[2] == "old" then
       api.add_old()
@@ -127,7 +129,7 @@ local function candidates(cmdline, cursorpos)
   if action == "add" and (#parsed == 1 or (#parsed == 2 and not trailing)) then
     return { "old" }
   elseif action == "github" then
-    return { "open", "refresh", "thread", "navigate", "clear-cache" }
+    return { "open", "refresh", "thread", "next", "previous", "navigate", "clear-cache" }
   elseif action == "list" then
     return { "--all", "--origin=local", "--origin=github", "--state=open", "--state=resolved", "--state=outdated", "--state=unmapped", "--state=addressed", "--state=unaddressed" }
   elseif action == "compose" then

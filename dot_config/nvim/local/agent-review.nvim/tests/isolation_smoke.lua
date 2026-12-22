@@ -40,7 +40,15 @@ local function check()
   review.github.open("https://github.com/example/project/pull/7", { runner = fixture.runner(data), picker = false }, function(ok, err)
     assert(ok, err)
     local owner, source = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
-    vim.cmd("AgentReview list --origin=github")
+    if full_profile then
+      for _, key in ipairs({ "rn", "rp", "rgo", "rgr", "rgl", "rga", "rgn", "rgc" }) do
+        assert(vim.fn.maparg(" " .. key, "n", false, true).desc, "missing review key " .. key)
+      end
+      assert(vim.fn.maparg(" rgu", "n") == "")
+      vim.api.nvim_feedkeys(" rgl", "mx", false)
+    else
+      vim.cmd("AgentReview list --origin=github")
+    end
     vim.defer_fn(function()
       local ok, err = xpcall(function()
         if full_profile then
@@ -116,6 +124,27 @@ local function check()
         key("<Esc>")
         assert(not vim.api.nvim_win_is_valid(popup), "Esc left the original popup open")
         assert(vim.api.nvim_get_current_win() == owner and vim.api.nvim_get_current_buf() == source)
+        if full_profile then
+          local normal_n, normal_p = vim.fn.maparg("n", "n"), vim.fn.maparg("p", "n")
+          key(" rn")
+          assert(vim.b.agent_review_github.thread_id == "THREAD_1")
+          assert(vim.fn.maparg("n", "n") == normal_n and vim.fn.maparg("p", "n") == normal_p)
+          key(" rn")
+          assert(vim.b.agent_review_github.thread_id == "THREAD_2")
+          key(" rp")
+          assert(vim.b.agent_review_github.thread_id == "THREAD_1")
+          key("q")
+          assert(vim.api.nvim_get_current_win() == owner and vim.api.nvim_get_current_buf() == source)
+          for shortcut, count in pairs({ [" rga"] = 1, [" rgn"] = 3 }) do
+            key(shortcut)
+            assert(vim.wait(2000, function()
+              local picker = require("snacks").picker.get()[1]
+              return picker and picker:count() == count
+            end, 10), "wrong filtered list for " .. shortcut)
+            key("<Esc>")
+            assert(vim.wait(1000, function() return vim.api.nvim_get_current_win() == owner end))
+          end
+        end
         vim.cmd("AgentReview list --origin=github")
         assert(vim.wait(2000, function()
           local picker = require("snacks").picker.get()[1]

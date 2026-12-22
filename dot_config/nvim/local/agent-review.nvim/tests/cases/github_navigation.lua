@@ -91,6 +91,10 @@ end
 -- Any code line in the highlighted range opens the same full conversation.
 read_here(2, "THREAD_1", "Agreed.")
 read_here(3, "THREAD_1", "Agreed.", true)
+assert(review.github.step(1) and vim.b.agent_review_github.thread_id == "THREAD_2")
+assert(review.github.step(-1) and vim.b.agent_review_github.thread_id == "THREAD_1")
+vim.cmd("close")
+assert(vim.api.nvim_get_current_buf() == source_buf and vim.api.nvim_win_get_cursor(0)[1] == 3)
 assert(#review.annotation.list({ all = true }) == 1 and #require("agent_review.rpc").list({ all = true }).comments == 1)
 assert(not review.payload({ all = true }):find("original error", 1, true))
 vim.api.nvim_buf_set_lines(source_buf, 0, 0, false, { "intro" })
