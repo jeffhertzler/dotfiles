@@ -2,8 +2,13 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+local_root=$(cd "$root/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agent-diff-tests.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+
+source "$local_root/test-isolation.sh"
+agent_nvim_snapshot_dependencies "$tmp/xdg" agent-diff-tests codediff.nvim gitsigns.nvim neogit plenary.nvim snacks.nvim
+agent_nvim_enter_isolation "$tmp/xdg" agent-diff-tests
 
 make_repo() {
   local repo=$1

@@ -19,7 +19,11 @@ local function sorted_annotations(annotations, opts)
   for _, annotation in ipairs(annotations) do
     local include_status = opts.include_resolved or annotation.status ~= "resolved"
     local include_freshness = opts.include_stale or annotation.freshness ~= "stale"
-    if include_status and include_freshness then
+    -- v1 RPC allowed arbitrary private IDs, including the now-reserved
+    -- github: prefix. Only provenance, not spelling, identifies a projection.
+    local private = not annotation.remote and annotation.origin ~= "github"
+      and type(annotation.target) == "table" and type(annotation.body) == "string"
+    if private and include_status and include_freshness then
       table.insert(result, annotation)
     end
   end

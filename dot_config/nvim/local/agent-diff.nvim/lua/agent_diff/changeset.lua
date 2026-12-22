@@ -261,7 +261,8 @@ function M.select(index)
     return
   end
   index = ((index - 1) % #session.files) + 1
-  session.index = index
+  local strict = session.git_options and session.git_options.require_blob
+  if not strict then session.index = index end
   session.generation = session.generation + 1
   local generation = session.generation
   local file = session.files[index]
@@ -269,13 +270,31 @@ function M.select(index)
   local new_path = file.path
   local old_lines, new_lines, new_existing_buf
   local modified_needs_display_load = false
-  local pending = 2
+  local pending, load_error = 2, nil
+  local focus = session.display_guard and vim.api.nvim_get_current_win()
+  local owner = focus and vim.api.nvim_win_get_buf(focus)
+  local tick = owner and vim.api.nvim_buf_get_changedtick(owner)
 
   local function ready()
     pending = pending - 1
     if pending > 0 or session ~= active or generation ~= session.generation then
       return
     end
+    if focus and (vim.api.nvim_get_current_win() ~= focus or vim.api.nvim_win_get_buf(focus) ~= owner
+      or vim.api.nvim_buf_get_changedtick(owner) ~= tick or not session.display_guard(session)) then
+      if not session.modified_buf then M.close({ preserve_focus = true }) end
+      return
+    end
+    if load_error then
+      if session.modified_buf then
+        vim.notify(load_error, vim.log.levels.ERROR, { title = "Agent Diff" })
+      else
+        session.load_error = load_error
+        M.close({ preserve_focus = true })
+      end
+      return
+    end
+    session.index = index
     -- Keep the layout alive while replacing scratch revision buffers. Deleting
     -- a scratch buffer that is the only buffer in a split can close that split.
     for _, win in ipairs({ session.original_win, session.modified_win }) do
@@ -343,21 +362,22 @@ function M.select(index)
     emit("AgentDiffFile", session)
   end
 
-  git.load_revision(session.root, old_path, session.original_revision, function(err, lines)
-    if err then
-      vim.notify(err, vim.log.levels.ERROR, { title = "Agent Diff" })
-      lines = {}
-    end
-    old_lines = lines
-    ready()
-  end)
-  git.load_revision(session.root, new_path, session.modified_revision, function(err, lines, bufnr)
-    if err then
-      vim.notify(err, vim.log.levels.ERROR, { title = "Agent Diff" })
-      lines = {}
-    end
+  local function load(path, revision, absent, accept)
+    -- Only a known addition/deletion authorizes an absent side of a strict diff.
+    if strict and absent then accept({}); ready(); return end
+    git.load_revision(session.root, path, revision, function(err, lines, bufnr)
+      if err then
+        if strict then load_error = load_error or err
+        else vim.notify(err, vim.log.levels.ERROR, { title = "Agent Diff" }) end
+        lines = {}
+      end
+      accept(lines, bufnr)
+      ready()
+    end, session.git_options)
+  end
+  load(old_path, session.original_revision, file.status == "A", function(lines) old_lines = lines end)
+  load(new_path, session.modified_revision, file.status == "D", function(lines, bufnr)
     new_lines, new_existing_buf = lines, bufnr
-    ready()
   end)
 end
 
@@ -517,6 +537,8 @@ function M.open(opts)
     park_owner = opts.park_owner,
     on_close = opts.on_close,
     reload_files = opts.reload_files,
+    git_options = opts.git_options,
+    display_guard = opts.display_guard,
     explorer_buf = explorer_buf,
     generation = 0,
     diff_result = { changes = {}, moves = {} },
@@ -536,11 +558,15 @@ function M.open(opts)
   return session
 end
 
-function M.close()
+function M.close(opts)
   local session = active
   if not session then
     return
   end
+  opts = opts or {}
+  local focus_win = opts.preserve_focus and vim.api.nvim_get_current_win() or nil
+  local host_buf = valid_win(session.host_win) and vim.api.nvim_win_get_buf(session.host_win)
+  local restore_host = not opts.preserve_focus or host_buf == session.modified_buf or host_buf == session.return_buf
   active = nil
   if session.timer then
     session.timer:stop()
@@ -556,9 +582,9 @@ function M.close()
   close_side(session)
   close_sidebar(session)
   dispose_file_buffers(session)
-  if valid_win(session.host_win) and valid_buf(session.return_buf) then
+  if valid_buf(session.return_buf) then vim.bo[session.return_buf].bufhidden = session.return_bufhidden end
+  if restore_host and valid_win(session.host_win) and valid_buf(session.return_buf) then
     vim.api.nvim_win_set_buf(session.host_win, session.return_buf)
-    vim.bo[session.return_buf].bufhidden = session.return_bufhidden
     if session.park_owner then
       session.park_owner.win_handle = session.host_win
     end
@@ -574,6 +600,7 @@ function M.close()
   if session.on_close then
     pcall(session.on_close)
   end
+  if valid_win(focus_win) then vim.api.nvim_set_current_win(focus_win) end
   emit("AgentDiffClose", session)
 end
 

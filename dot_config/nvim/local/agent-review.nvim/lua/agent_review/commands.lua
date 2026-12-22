@@ -22,7 +22,24 @@ local function dispatch(api, command)
   local action = args[1] or "list"
 
   if action == "list" then
-    api.list({ all = has(args, "--all") })
+    local opts = { all = has(args, "--all") }
+    for _, arg in ipairs(args) do
+      opts.origin = arg:match("^%-%-origin=(.*)$") or opts.origin
+      opts.state = arg:match("^%-%-state=(.*)$") or opts.state
+    end
+    api.list(opts)
+  elseif action == "github" then
+    local remote = require("agent_review").github
+    if args[2] == "open" then remote.open(args[3])
+    elseif args[2] == "refresh" then remote.refresh()
+    elseif args[2] == "thread" then remote.thread()
+    elseif args[2] == "clear-cache" then remote.clear_cache()
+    elseif args[2] == "navigate" then
+      local viewer = vim.b.agent_review_github
+      local id = args[3] or (viewer and viewer.thread_id)
+      if id then remote.navigate(id, viewer and { session_id = viewer.session_id, winid = viewer.owner_win, viewer_win = vim.api.nvim_get_current_win(), expected_pr = viewer.expected_pr } or {})
+      else notify("Usage: :AgentReview github navigate THREAD_ID", vim.log.levels.WARN) end
+    else notify("Usage: :AgentReview github open [URL] | refresh | thread | navigate [THREAD_ID] | clear-cache", vim.log.levels.WARN) end
   elseif action == "add" then
     if args[2] == "old" then
       api.add_old()
@@ -101,7 +118,7 @@ local function candidates(cmdline, cursorpos)
   local args = before:gsub("^%s*AgentReview!?%s*", "")
   local parsed = words(args)
   local trailing = before:sub(-1):match("%s") ~= nil
-  local top = { "add", "list", "edit", "resolve", "reopen", "remove", "send", "compose", "session", "workspace", "prune", "clear" }
+  local top = { "add", "list", "edit", "resolve", "reopen", "remove", "send", "compose", "session", "workspace", "prune", "clear", "github" }
   if #parsed == 0 or (#parsed == 1 and not trailing) then
     return top
   end
@@ -109,7 +126,11 @@ local function candidates(cmdline, cursorpos)
   local action = parsed[1]
   if action == "add" and (#parsed == 1 or (#parsed == 2 and not trailing)) then
     return { "old" }
-  elseif action == "list" or action == "compose" then
+  elseif action == "github" then
+    return { "open", "refresh", "thread", "navigate", "clear-cache" }
+  elseif action == "list" then
+    return { "--all", "--origin=local", "--origin=github", "--state=open", "--state=resolved", "--state=outdated", "--state=unmapped" }
+  elseif action == "compose" then
     return { "--all" }
   elseif action == "send" then
     return { "--submit", "--all" }

@@ -2,8 +2,13 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+local_root=$(cd "$root/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agent-bridge-tests.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+
+source "$local_root/test-isolation.sh"
+agent_nvim_snapshot_dependencies "$tmp/xdg" agent-bridge-tests snacks.nvim
+agent_nvim_enter_isolation "$tmp/xdg" agent-bridge-tests
 
 run_case() {
   local name=$1

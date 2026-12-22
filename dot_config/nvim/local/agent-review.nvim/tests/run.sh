@@ -3,8 +3,13 @@ set -euo pipefail
 
 plugin_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tests_root="$plugin_root/tests"
+local_root=$(cd "$plugin_root/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agent-review-tests.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+
+source "$local_root/test-isolation.sh"
+agent_nvim_snapshot_dependencies "$tmp/xdg" agent-review-tests snacks.nvim codediff.nvim plenary.nvim
+agent_nvim_enter_isolation "$tmp/xdg" agent-review-tests
 
 run_case() {
   local name=$1
@@ -27,12 +32,17 @@ make_file() {
   printf 'header\nlocal value = 200\ntarget line\nchange me\nfooter\n' >"$path"
 }
 
-for name in core columns input commands rpc rpc_unopened bridge_send codediff_mapping agent_diff agent_diff_changeset patch feedback feedback_shared feedback_return feedback_rpc_contexts feedback_picker_contexts feedback_stage; do
+for name in github_discovery github_discovery_ui github_mapping github_projection \
+  github_navigation github_navigation_edges github_safety github github_failures \
+  github_ui github_picker_refresh github_context github_persistence \
+  core columns input commands rpc rpc_unopened bridge_send codediff_mapping \
+  agent_diff agent_diff_changeset patch feedback feedback_shared feedback_return \
+  feedback_rpc_contexts feedback_picker_contexts feedback_stage; do
   file="$tmp/$name.lua"
   state="$tmp/$name.json"
   make_file "$file"
   run_case "$name" "$state" "$file" 20
- done
+done
 
 file="$tmp/feedback-reader.lua"
 state="$tmp/feedback-reader.json"
@@ -46,6 +56,12 @@ for line in $(seq 1 80); do
   printf 'line %d\n' "$line"
 done >"$file"
 run_case last_line "$state" "$file" 20
+
+file="$tmp/github-restart.lua"
+state="$tmp/github-restart.json"
+make_file "$file"
+run_case github_seed "$state" "$file" 20
+run_case github_verify "$state" "$file" 20
 
 file="$tmp/persistence.lua"
 state="$tmp/persistence.json"

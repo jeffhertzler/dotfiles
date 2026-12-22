@@ -2,6 +2,8 @@ local function new()
 local M = {}
 
 local annotations = {}
+local github_snapshots = {}
+local github_id_hashes = {}
 local next_id = 1
 local listeners = {}
 
@@ -68,6 +70,53 @@ function M.replace(loaded)
   for _, annotation in ipairs(annotations) do
     update_next_id(annotation)
   end
+end
+
+-- Remote snapshots are canonical read-only caches, never local annotations.
+function M.github_snapshot(session_id)
+  return github_snapshots[session_id]
+end
+
+function M.github_snapshots()
+  return github_snapshots
+end
+
+-- Keep a membership index, not old PRs or raw IDs. A cache clear or a
+-- different PR must not turn a displayed GitHub ID into a valid new RPC ID.
+local function remember_ids(snapshot)
+  local function reserve(id)
+    if type(id) == "string" then github_id_hashes[vim.fn.sha256(id)] = true end
+  end
+  reserve(snapshot.pr.id)
+  reserve(snapshot.pr.repository_id)
+  for _, thread in ipairs(snapshot.threads) do
+    reserve(thread.id)
+    for _, message in ipairs(thread.messages) do
+      reserve(message.id)
+      reserve(message.review_id)
+      reserve(message.reply_to)
+    end
+  end
+end
+
+function M.is_github_id(id)
+  return type(id) == "string" and (vim.startswith(id, "github:") or github_id_hashes[vim.fn.sha256(id)] == true)
+end
+
+function M.github_id_hashes()
+  return github_id_hashes
+end
+
+function M.set_github_snapshot(session_id, snapshot)
+  if snapshot then remember_ids(snapshot) end
+  github_snapshots[session_id] = vim.deepcopy(snapshot)
+  notify_change()
+end
+
+function M.replace_github_snapshots(snapshots, id_hashes)
+  github_snapshots = snapshots or {}
+  github_id_hashes = id_hashes or {}
+  for _, snapshot in pairs(github_snapshots) do remember_ids(snapshot) end
 end
 
 function M.changed()

@@ -16,10 +16,11 @@ the broader architecture.
 | visual `<leader>ra` | Annotate the selected line/column range |
 | `<leader>rA` | Select and annotate a deleted line in an inline diff |
 | `<leader>rd` | Remove the annotation at the cursor |
-| `<leader>rc` | Clear all annotations in the active review session |
+| `<leader>rc` | Clear private annotations in the active review session |
 | `<leader>re` | Edit the annotation at the cursor |
 | `<leader>rl` | Open the active-session picker |
-| `<leader>rs` | Stage active-session feedback for an agent |
+| `<leader>rt` | Read the GitHub thread at the cursor, including replies |
+| `<leader>rs` | Stage active-session private feedback for an agent |
 
 The picker uses `<CR>` to navigate, `e` to edit, `r` to resolve/reopen, and `d`
 to remove. Lualine shows `Review current/total` whenever the active session has
@@ -59,6 +60,129 @@ All command interactions live under one command with completion:
 ```
 
 `:AgentReview` with no arguments opens the active review picker.
+
+## GitHub review (Phase 1 complete, read-only and undeployed)
+
+```vim
+:AgentReview github open
+:AgentReview github open https://github.com/OWNER/REPO/pull/NUMBER
+:AgentReview github refresh
+:AgentReview github thread
+:AgentReview github navigate [THREAD_ID]
+:AgentReview github clear-cache
+:AgentReview list --origin=github
+:AgentReview list --origin=local
+:AgentReview list --state=open
+:AgentReview list --state=resolved
+:AgentReview list --state=outdated
+:AgentReview list --state=unmapped
+```
+
+Open a code buffer first. The PR is bound to the active local review session and
+checkout; an initial session is created when needed. Without a URL, discovery
+uses the current branch's configured push/upstream repository and exact remote
+head branch, including forks. Multiple candidates require an explicit choice;
+ambiguous Git configurations need an explicit URL. HTTPS URLs support GitHub
+Enterprise hostnames as well as github.com.
+
+To read an inline comment, put the cursor on the **code line**, not the virtual
+box, and press `<leader>rt` (`Space r t` in the demo). Any highlighted line of a
+range works. For a deleted line in an inline diff, use the real line the box is
+attached to. A single thread opens directly with its replies; if several overlap,
+only those conversations appear in the picker. `q` or `<Esc>` returns to the
+same line. The shortcut is buffer-local and won't replace an existing mapping;
+`:AgentReview github thread` does the same thing.
+
+The picker is a list of review conversations and private notes, not files.
+On a GitHub row, press `<CR>` to read the conversation or `g` to jump straight
+to verified code. In the discussion popup, `q` or `<Esc>` returns to the file.
+On a mapped discussion, `<CR>` jumps to the reviewed line (equivalent to
+`:AgentReview github navigate`). The popup shows messages and replies first,
+then revision details, mapping status, and the last complete refresh time. Navigation never activates a
+session. To navigate a thread from an inactive or archived session, first use
+`:AgentReview session switch <id>` (this also restores an archived session).
+
+The picker title shows the last successful refresh. A PR with no discussion
+or private notes produces a confirmation instead of an empty picker. After a
+restart, `--state=unmapped` waits for local revision checks rather than treating
+pending locations as unmapped.
+
+Navigation opens immutable PR revisions in Agent Diff's existing current-tab
+inline/split view, without checking out a branch, changing the index, overwriting
+working buffers, opening another tab, or forcing a sidebar. Working files receive
+only provable display projections: one unique exact selected-text/context match.
+Moved display anchors never replace remote coordinates. Old-side inline overlays
+require current, complete diff alignment; stale/timed-out alignments are hidden.
+Delayed navigation is cancelled if the owner buffer, focus, or session changes.
+Only actual additions/deletions get an empty comparison side. If a required
+blob is missing, navigation reports the missing object instead of showing a
+false whole-file diff. A failed file switch keeps the previous diff visible.
+
+The comparison uses a unique local merge base of the captured PR base/head,
+not local `HEAD` or the base branch tip. There is **no automatic fetch**. Shallow,
+missing, or ambiguous history leaves threads readable but unmapped. New-side
+renames and old-side deletions can map exactly. Old-side renames whose original
+filename is unavailable remain unmapped rather than trusting Git's rename guess.
+Outdated new-side locations use available original commit snapshots; outdated
+old-side locations lack a verifiable historical comparison base and stay unmapped.
+File comments, PR discussion, and submitted summaries remain in the discussion
+view when no verified line location exists.
+
+Threads, messages, conversation, and submitted summaries are independently
+paginated; pending review text is not imported. Refresh is explicit. Failed,
+partial, inconsistent, or superseded results retain the previous complete cache
+and all private drafts. GitHub resolution/outdated state is separate from private
+annotation status. Resolution filters concern inline/file threads; discussion
+and summary records are always available through the default/origin filters.
+
+`clear-cache` removes only the current session's remote copy, not private notes or
+GitHub data. Clearing private notes preserves remote records and overlays. A
+separate index of hashes of seen GitHub IDs survives cache replacement and
+clearing, so RPC cannot reuse those IDs for new notes. Existing private notes
+keep their IDs and remain editable and exportable, even if the ID starts with
+`github:`. Local send/export excludes remote projections by their provenance.
+Lualine counts remain private-note counts. There are no GitHub mutation operations,
+selected remote handoff, or local addressed markers yet (Phases 2/3).
+
+See [GITHUB_REVIEW_PLAN.md](./GITHUB_REVIEW_PLAN.md) for verification and remaining
+phases, and [ATLAS_ATTRIBUTION.md](./ATLAS_ATTRIBUTION.md) for adapted-source attribution.
+
+## Isolated development
+
+From this worktree, launch a **new** editor:
+
+```sh
+dot_config/nvim/local/agent-review.nvim/dev.sh path/to/file
+```
+
+The launcher does not load your normal Neovim configuration or Lazy. It copies
+Snacks, CodeDiff, Plenary, Gitsigns, and Neogit from the installed dependency
+profile without modifying it. It loads the three Agent plugins from this checkout.
+Copies are reused, not automatically updated. By default the separate profile is
+under `${XDG_STATE_HOME:-~/.local/state}/agent-review-dev/github-review`, with its
+own config/data/cache/state/runtime directories and annotation store. Set
+`AGENT_REVIEW_DEV_HOME` to an absolute disposable directory for another profile;
+set `AGENT_NVIM_DEPENDENCY_DATA` to the normal dependency data directory if it is
+not `~/.local/share/nvim`.
+
+Inherited editor sockets, ordinary review-state overrides, Pi feedback/session
+metadata, and Herdr/tmux identities are removed. The new socket stays in its
+private runtime directory and is not registered as your normal editor. Agent
+transport is mocked/disabled in this developer profile; sends do not discover,
+paste into, submit to, or focus a working conversation. `GH_CONFIG_DIR` retains
+the pre-isolation gh configuration so existing authentication is available for
+explicit read-only requests; no login/auth/config writes are performed. Close with `:qa`;
+sandbox drafts persist. Do not hot-reload or RPC into an existing editor.
+
+The three `tests/run.sh` suites now copy dependencies into temporary profiles,
+use separate stdpaths/runtime sockets, and scrub the same metadata. A fixture-only
+interactive PTY smoke checks the launcher, real picker, and thread viewer:
+
+```sh
+python3 dot_config/nvim/local/agent-review.nvim/tests/isolation_smoke.py
+```
+
+No `chezmoi apply`, installation, deployment, or live plugin update is needed.
 
 ## Diff hosts
 
@@ -263,6 +387,14 @@ review.ui.annotations(opts)
 review.ui.sessions(opts)
 review.ui.workspaces(opts)
 
+review.github.open(url_or_nil, opts, callback)
+review.github.refresh(opts, callback)
+review.github.current(opts)
+review.github.mapping(thread_id, opts, callback)
+review.github.thread() -- read the discussion at the cursor
+review.github.navigate(thread_id, opts, callback)
+review.github.clear_cache(opts)
+
 review.payload(opts)
 review.send(opts)
 review.compose(opts)
@@ -298,7 +430,7 @@ The independently versioned RPC boundary remains available to the executable:
 require("agent_review.rpc").dispatch(request)
 ```
 
-RPC wire schema is v1; persistence schema is v2.
+RPC wire schema is v1; persistence schema is v3 (v1/v2 documents migrate).
 
 ## Tests
 
@@ -315,4 +447,8 @@ executable) so real redraw failures are tested, not just headless API calls.
 - Blockwise targets are not implemented.
 - Inline old-side column ranges cannot be selected directly.
 - Reanchoring requires the selected text itself to remain exact.
-- Forge synchronization and offline bundles are deferred.
+- Missing/shallow/ambiguous Git history, unverifiable old-side rename paths, and
+  unavailable historical comparisons remain readable but unmapped.
+- Selected GitHub context handoff, local addressed markers, and all remote writes
+  are deferred to Phases 2/3.
+- Offline bundles are deferred.

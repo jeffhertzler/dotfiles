@@ -11,6 +11,11 @@ local function notify(message, level)
   vim.notify(message, level, { title = "Agent Review" })
 end
 
+local function notify_missing(id, store)
+  local remote = store.state.is_github_id(id)
+  notify(remote and "GitHub records are read-only; edit private annotations instead" or "No annotation found", vim.log.levels.WARN)
+end
+
 local function create_annotation(capture, body, context)
   if context.closed then return false end
   body = vim.trim(body or "")
@@ -257,7 +262,7 @@ function M.remove(id, opts)
     annotation = current and store.state.remove(current.id) or nil
   end
   if not annotation then
-    notify("No annotation found", vim.log.levels.WARN)
+    notify_missing(id, store)
     return false
   end
 
@@ -288,7 +293,7 @@ function M.set_status(id, status, opts)
   if store.closed then return false end
   local annotation = id and store.state.get(id) or (not id and annotation_at_cursor(store))
   if not annotation then
-    notify("No annotation found", vim.log.levels.WARN)
+    notify_missing(id, store)
     return false
   end
   if status ~= "open" and status ~= "acknowledged" and status ~= "resolved" then
@@ -321,7 +326,7 @@ function M.edit(id, opts)
   if context.closed then return false end
   local annotation = id and context.state.get(id) or (not id and annotation_at_cursor(context))
   if not annotation then
-    notify("No annotation found", vim.log.levels.WARN)
+    notify_missing(id, context)
     return false
   end
 
@@ -381,6 +386,7 @@ end
 function M.clear()
   render.clear_all()
   state.clear()
+  render.refresh_visible()
 end
 
 function M.annotations()
@@ -438,9 +444,7 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
     group = group,
     callback = function(event)
-      vim.schedule(function()
-        render.refresh_buffer(event.buf)
-      end)
+      render.schedule_refresh(event.buf)
     end,
   })
 
@@ -452,6 +456,13 @@ function M.setup(opts)
         render.revalidate_buffer(event.buf)
         context.persistence.schedule_save()
       end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
+    group = group,
+    callback = function(event)
+      render.refresh_changed(event.buf)
     end,
   })
 
@@ -550,6 +561,16 @@ API.session = {
   activate = function(id) return vim.deepcopy(M.session_switch(id)) end,
   archive = function(id) return vim.deepcopy(M.session_archive(id)) end,
   clear = M.clear_session,
+}
+
+API.github = {
+  open = function(url, opts, done) return require("agent_review.github_review").open(url, opts, done) end,
+  refresh = function(opts, done) return require("agent_review.github_review").refresh(opts, done) end,
+  current = function(opts) return require("agent_review.github_review").current(opts) end,
+  mapping = function(id, opts, done) return require("agent_review.github_review").mapping(id, opts, done) end,
+  thread = function() return require("agent_review.github_review").thread() end,
+  navigate = function(id, opts, done) return require("agent_review.github_review").navigate(id, opts, done) end,
+  clear_cache = function(opts) return require("agent_review.github_review").clear_cache(opts) end,
 }
 
 API.workspace = {

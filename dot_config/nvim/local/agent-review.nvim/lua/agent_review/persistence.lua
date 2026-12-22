@@ -220,7 +220,7 @@ local function decode(contents)
     return nil, "failed to decode review state: " .. tostring(document)
   end
   if type(document) ~= "table"
-    or (document.schemaVersion ~= 1 and document.schemaVersion ~= 2)
+    or (document.schemaVersion ~= 1 and document.schemaVersion ~= 2 and document.schemaVersion ~= 3)
     or not vim.islist(document.annotations) then
     return nil, "review state has an unsupported or invalid schema"
   end
@@ -241,6 +241,8 @@ local function decode(contents)
       sessions = {},
       active = {},
       migrated = true,
+      migrate_annotations = true,
+      github_snapshots = {},
     }
   end
   if not vim.islist(document.sessions) or type(document.activeSessions) ~= "table" then
@@ -283,11 +285,28 @@ local function decode(contents)
     active[workspace] = id
   end
 
+  local github_snapshots, id_hashes = {}, {}
+  if document.schemaVersion == 3 then
+    local cache, err = require("agent_review.github_cache").validate(document.githubSnapshots, session_by_id)
+    if not cache then return nil, err end
+    github_snapshots = cache
+    if document.githubIdHashes ~= nil then
+      id_hashes = document.githubIdHashes
+      if type(id_hashes) ~= "table" then return nil, "invalid GitHub ID index" end
+      for digest, reserved in pairs(id_hashes) do
+        if type(digest) ~= "string" or #digest ~= 64 or not digest:match("^[0-9a-f]+$") or reserved ~= true then
+          return nil, "invalid GitHub ID index entry"
+        end
+      end
+    end
+  end
   return {
     annotations = annotations,
     sessions = loaded_sessions,
     active = active,
-    migrated = false,
+    github_snapshots = github_snapshots,
+    github_id_hashes = id_hashes,
+    migrated = document.schemaVersion ~= 3,
   }
 end
 
@@ -298,6 +317,7 @@ function M.load()
   local path = storage_path()
   if vim.fn.filereadable(path) ~= 1 then
     state.replace({})
+    state.replace_github_snapshots({})
     sessions.replace({}, {})
     needs_migration = false
     can_save = true
@@ -318,7 +338,8 @@ function M.load()
   end
 
   state.replace(decoded.annotations)
-  if decoded.migrated then
+  state.replace_github_snapshots(decoded.github_snapshots, decoded.github_id_hashes)
+  if decoded.migrate_annotations then
     sessions.migrate_annotations(decoded.annotations)
   else
     sessions.replace(decoded.sessions, decoded.active)
@@ -349,7 +370,9 @@ function M.save_now()
     table.insert(serialized_sessions, serialize_session(session))
   end
   local document = {
-    schemaVersion = 2,
+    schemaVersion = 3,
+    githubSnapshots = vim.deepcopy(state.github_snapshots()),
+    githubIdHashes = next(state.github_id_hashes()) and state.github_id_hashes() or nil,
     columnConvention = "one-based-inclusive-utf-8-byte",
     savedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     sessions = serialized_sessions,

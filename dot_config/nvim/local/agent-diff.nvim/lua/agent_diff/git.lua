@@ -37,7 +37,8 @@ function M.context(bufnr)
   }
 end
 
-function M.load_revision(root, relative_path, revision, callback)
+function M.load_revision(root, relative_path, revision, callback, opts)
+  opts = opts or {}
   if revision == "WORKING" then
     local path = root .. "/" .. relative_path
     local bufnr = vim.fn.bufnr(path)
@@ -52,14 +53,17 @@ function M.load_revision(root, relative_path, revision, callback)
   end
 
   local object = revision == "INDEX" and (":" .. relative_path) or (revision .. ":" .. relative_path)
-  vim.system({ "git", "show", object }, { cwd = root, text = true }, function(result)
+  local command = opts.require_blob and { "git", "cat-file", "blob", object } or { "git", "show", object }
+  vim.system(command, { cwd = root, text = true, env = opts.env, timeout = opts.timeout }, function(result)
     vim.schedule(function()
       if result.code == 0 then
         callback(nil, split_lines(result.stdout or ""), nil)
+      elseif opts.require_blob then
+        callback("Git blob unavailable locally: " .. object .. "; fetch missing objects explicitly")
       elseif revision == "INDEX" then
         callback(nil, {}, nil)
       else
-        vim.system({ "git", "rev-parse", "--verify", revision .. "^{commit}" }, { cwd = root, text = true }, function(verify)
+        vim.system({ "git", "rev-parse", "--verify", revision .. "^{commit}" }, { cwd = root, text = true, env = opts.env, timeout = opts.timeout }, function(verify)
           vim.schedule(function()
             if verify.code == 0 then
               callback(nil, {}, nil)

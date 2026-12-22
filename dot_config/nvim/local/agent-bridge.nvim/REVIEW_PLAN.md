@@ -509,10 +509,18 @@ Status: in progress; do not assume Agent Review needs to own a VCS provider.
 
 ### Phase 5: forge integration
 
-- [ ] Import GitHub PR changes and threads.
-- [ ] Map local draft comments to GitHub pending review comments.
-- [ ] Preserve remote thread IDs and resolution state.
-- [ ] Integrate Octo or `gh` without coupling the core model to GitHub.
+The proposed implementation is detailed in
+[`../agent-review.nvim/GITHUB_REVIEW_PLAN.md`](../agent-review.nvim/GITHUB_REVIEW_PLAN.md).
+It starts with reading other reviewers' published comments in the existing UI,
+then adds selected context for Pi and explicit remote actions. Adapt selected
+MIT-licensed Atlas request/mapping code through `gh`; do not install Atlas or
+adopt its separate notes store. This is a plan, not implemented behavior.
+
+- [ ] Read GitHub PR threads, replies, and general discussion with remote identity.
+- [ ] Display comments at verified revisions; retain unmapped/outdated discussions.
+- [ ] Stage explicitly selected thread context through Agent Bridge.
+- [ ] Add explicit reply and resolve/reopen actions, separate from local operations.
+- [ ] Publish selected drafts with preview and safe handling of uncertain writes.
 
 ## Immediate next steps
 

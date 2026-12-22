@@ -10,6 +10,12 @@ end
 
 M.old_line_descriptor = mapping.old_line_descriptor
 
+-- Old-side virtual rows are only meaningful for the exact diff inputs.
+function M.aligned(current, original, modified)
+  return current.diff_result and current.diff_result.hit_timeout == false
+    and original.matches(current.original_lines) and modified.matches(current.modified_lines)
+end
+
 function M.old_lines_at_cursor(cursor_line)
   local current = session()
   if not current or current.layout ~= "inline" or not current.diff_result then

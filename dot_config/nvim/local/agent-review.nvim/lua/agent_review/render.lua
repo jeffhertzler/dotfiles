@@ -156,7 +156,8 @@ end
 
 local function comment_box(annotation, highlight)
   local author = annotation.author or { kind = "human" }
-  local author_name = author.kind == "agent" and ("AGENT " .. (author.name or "agent")) or "HUMAN"
+  local author_name = author.kind == "agent" and ("AGENT " .. (author.name or "agent"))
+    or author.kind == "forge" and ((annotation.remote and "GITHUB " or "PRIVATE ") .. (author.name or "[deleted]")) or "HUMAN"
   local state_labels = {}
   if annotation.status and annotation.status ~= "open" then
     table.insert(state_labels, string.upper(annotation.status))
@@ -164,6 +165,7 @@ local function comment_box(annotation, highlight)
   if annotation.freshness and annotation.freshness ~= "fresh" then
     table.insert(state_labels, string.upper(annotation.freshness))
   end
+  if annotation.remote and annotation.remote.outdated then table.insert(state_labels, "OUTDATED") end
   local states = #state_labels > 0 and (" · " .. table.concat(state_labels, " · ")) or ""
   local header = string.format(
     "[%s %s%s · %s]",
@@ -251,83 +253,140 @@ local function matches_context(annotation, context, store)
   return annotation.revision.selected_expression == context.selected_revision
 end
 
-local function render_agent_diff_inline(modified_buf)
-  local ok, agent_diff = pcall(require, "agent_diff")
-  local session = ok and agent_diff.get_session(modified_buf) or nil
-  if not session or session.layout ~= "inline" or not session.diff_result then
+-- BufEnter + BufWinEnter and both sides of a pending inline map can all
+-- request the same render. Coalesce those requests, never live edits.
+local pending = {}
+function M.schedule_refresh(bufnr)
+  if pending[bufnr] then return end
+  pending[bufnr] = true
+  vim.schedule(function()
+    if pending[bufnr] then M.refresh_buffer(bufnr) end
+  end)
+end
+
+local function open_thread() require("agent_review.github_review").thread() end
+
+-- Only buffers with projected GitHub comments need a shortcut. Never shadow
+-- an existing mapping, or remove a replacement installed by someone else.
+local function thread_shortcut(bufnr, enable)
+  if not enable and not vim.b[bufnr].agent_review_thread_key then return end
+  local key = "<leader>rt"
+  local existing = vim.api.nvim_buf_call(bufnr, function() return vim.fn.maparg(key, "n", false, true) end)
+  local ours = existing.buffer == 1 and existing.callback == open_thread
+  if not enable then
+    if ours then vim.keymap.del("n", key, { buffer = bufnr }) end
+    vim.b[bufnr].agent_review_thread_key = nil
     return
   end
-  local original_buf = session.original_buf
-  if not (valid_buffer(original_buf) and valid_buffer(modified_buf)) then
-    return
+  if not ours then
+    if next(existing) then return ":AgentReview github thread" end
+    vim.keymap.set("n", key, open_thread, { buffer = bufnr, desc = "Read GitHub thread at cursor" })
+    vim.b[bufnr].agent_review_thread_key = true
   end
+  return vim.g.mapleader == " " and "Space r t" or "<leader>rt"
+end
+
+-- Record exactly the selectable code rows in this render pass. Virtual lines
+-- themselves cannot hold the cursor, including deleted lines in inline diffs.
+local function show_thread(view, annotation, first, last)
+  if not view.threads then
+    view.threads = {}
+    view.shortcut = thread_shortcut(view.bufnr, true)
+  end
+  local remote = annotation.remote
+  view.threads[#view.threads + 1] = { id = remote.id, first = first, last = last }
+  local count = remote.replies
+  local replies = count == 0 and "" or (count == 1 and "1 reply · " or count .. " replies · ")
+  annotation.body = annotation.body .. "\n[" .. replies .. view.shortcut .. ": open thread]"
+end
+
+local function remote_annotations(view, refresh_bufnr)
+  local context = view.context
+  if contexts.metadata(view.bufnr) then return {} end
+  local store = contexts.ordinary()
+  local session = store.sessions.current(require("agent_review.scope").key(context.root, context.path))
+  local snapshot = session and store.state.github_snapshot(session.id)
+  if not snapshot then return {} end
+  local result = require("agent_review.github_review").maps(session.id, function()
+    M.schedule_refresh(refresh_bufnr)
+  end)
+  if not result then return {} end
+  local annotations = {}
+  for _, thread in ipairs(snapshot.threads) do
+    local target, freshness = view.project(result.threads[thread.id])
+    if target then
+      local first = thread.messages[1]
+      annotations[#annotations + 1] = { id = "github:" .. thread.id, author = { kind = "forge", name = first.author.login },
+        body = first.body, kind = "note", status = thread.resolved and "resolved" or "open", freshness = freshness,
+        target = target, remote = { id = thread.id, outdated = thread.outdated, replies = #thread.messages - 1 } }
+    end
+  end
+  -- An eligible mapping read the buffer, even if its anchor is currently
+  -- missing or ambiguous. Keep watching for edits that can restore it.
+  if view.lines then
+    vim.b[refresh_bufnr].agent_review_github_tick = vim.api.nvim_buf_get_changedtick(refresh_bufnr)
+  end
+  return annotations
+end
+
+local function render_inline_old(modified, original_buf, diff, adapter, aligned)
+  if not diff or not valid_buffer(original_buf) then return end
   local original_context = target_util.context_for_buffer(original_buf)
-  if not original_context then
-    return
-  end
+  if not original_context then return end
+  local modified_buf = modified.bufnr
   local modified_line_count = vim.api.nvim_buf_line_count(modified_buf)
-  local adapter = require("agent_review.agent_diff")
+  local function draw(annotation)
+    local descriptor = adapter.old_line_descriptor(diff, annotation.target.end_line, modified_line_count)
+    if not descriptor then return end
+    if annotation.remote then
+      local line = descriptor.row + 1
+      show_thread(modified, annotation, line, line)
+    end
+    local highlight = annotation_highlights(annotation)
+    pcall(vim.api.nvim_buf_set_extmark, modified_buf, render_ns, descriptor.row, 0, {
+      sign_text = "~", sign_hl_group = highlight, virt_lines = comment_box(annotation, highlight),
+      virt_lines_above = descriptor.above, virt_lines_overflow = "scroll", priority = 240,
+    })
+  end
+
   local store = contexts.for_buffer(original_buf)
   for _, annotation in ipairs(store.state.list()) do
     if matches_context(annotation, original_context, store) then
       ensure_anchor(annotation, original_buf)
       sync_anchor(annotation)
-      local descriptor = adapter.old_line_descriptor(session.diff_result, annotation.target.end_line, modified_line_count)
-      if descriptor then
-        local note_highlight = annotation_highlights(annotation)
-        pcall(vim.api.nvim_buf_set_extmark, modified_buf, render_ns, descriptor.row, 0, {
-          sign_text = "~",
-          sign_hl_group = note_highlight,
-          virt_lines = comment_box(annotation, note_highlight),
-          virt_lines_above = descriptor.above,
-          virt_lines_overflow = "scroll",
-          priority = 240,
-        })
-      end
+      draw(annotation)
     end
+  end
+  if diff.hit_timeout ~= false or contexts.metadata(modified_buf) then return end
+  local original = require("agent_review.github_mapping").projection(original_buf, original_context)
+  local remote = remote_annotations(original, modified_buf)
+  if #remote > 0 and aligned(original) then
+    for _, annotation in ipairs(remote) do draw(annotation) end
   end
 end
 
-local function render_inline_old(tabpage, original_buf, modified_buf)
-  local lifecycle = require("codediff.ui.lifecycle")
-  local session = lifecycle.get_session(tabpage)
-  if not session or lifecycle.get_layout(tabpage) ~= "inline" or not session.stored_diff_result then
-    return
-  end
-  if not (valid_buffer(original_buf) and valid_buffer(modified_buf)) then
-    return
-  end
+local function render_agent_diff_inline(modified)
+  local ok, agent_diff = pcall(require, "agent_diff")
+  local session = ok and agent_diff.get_session(modified.bufnr) or nil
+  if not session or session.layout ~= "inline" then return end
+  local adapter = require("agent_review.agent_diff")
+  render_inline_old(modified, session.original_buf, session.diff_result, adapter, function(original)
+    return adapter.aligned(session, original, modified)
+  end)
+end
 
-  local original_context = target_util.context_for_buffer(original_buf)
-  if not original_context then
-    return
-  end
-  local modified_line_count = vim.api.nvim_buf_line_count(modified_buf)
-  local adapter = require("agent_review.codediff")
-
-  local store = contexts.for_buffer(original_buf)
-  for _, annotation in ipairs(store.state.list()) do
-    if matches_context(annotation, original_context, store) then
-      ensure_anchor(annotation, original_buf)
-      sync_anchor(annotation)
-      local descriptor = adapter.old_line_descriptor(
-        session.stored_diff_result,
-        annotation.target.end_line,
-        modified_line_count
-      )
-      if descriptor then
-        local note_highlight = annotation_highlights(annotation)
-        pcall(vim.api.nvim_buf_set_extmark, modified_buf, render_ns, descriptor.row, 0, {
-          sign_text = "~",
-          sign_hl_group = note_highlight,
-          virt_lines = comment_box(annotation, note_highlight),
-          virt_lines_above = descriptor.above,
-          virt_lines_overflow = "scroll",
-          priority = 240,
-        })
-      end
-    end
-  end
+local function render_codediff_inline(modified)
+  local ok, lifecycle = pcall(require, "codediff.ui.lifecycle")
+  local tabpage = ok and lifecycle.find_tabpage_by_buffer(modified.bufnr) or nil
+  local session = tabpage and lifecycle.get_session(tabpage)
+  if not session or lifecycle.get_layout(tabpage) ~= "inline" then return end
+  local original_buf, modified_buf = lifecycle.get_buffers(tabpage)
+  if modified.bufnr ~= modified_buf then return end
+  render_inline_old(modified, original_buf, session.stored_diff_result, require("agent_review.codediff"), function()
+    local ticks = session.changedtick or {}
+    return ticks.original == vim.api.nvim_buf_get_changedtick(original_buf)
+      and ticks.modified == vim.api.nvim_buf_get_changedtick(modified_buf)
+  end)
 end
 
 function M.revalidate_buffer(bufnr)
@@ -353,14 +412,24 @@ function M.revalidate_buffer(bufnr)
   M.refresh_buffer(bufnr)
 end
 
+function M.refresh_changed(bufnr)
+  local tick = vim.b[bufnr].agent_review_github_tick
+  if tick and tick ~= vim.api.nvim_buf_get_changedtick(bufnr) then
+    M.refresh_buffer(bufnr)
+  end
+end
+
 function M.refresh_buffer(bufnr)
+  if bufnr then pending[bufnr] = nil end
   if not valid_buffer(bufnr) then
     return
   end
 
+  vim.b[bufnr].agent_review_github_tick = nil
   vim.api.nvim_buf_clear_namespace(bufnr, render_ns, 0, -1)
   local context = target_util.context_for_buffer(bufnr)
   if not context or not context.path then
+    thread_shortcut(bufnr, false)
     return
   end
 
@@ -373,16 +442,29 @@ function M.refresh_buffer(bufnr)
     end
   end
 
-  if context.host == "codediff" and context.view_side == "new" then
-    local ok, lifecycle = pcall(require, "codediff.ui.lifecycle")
-    local tabpage = ok and lifecycle.find_tabpage_by_buffer(bufnr) or nil
-    if tabpage and lifecycle.get_layout(tabpage) == "inline" then
-      local original_buf, modified_buf = lifecycle.get_buffers(tabpage)
-      render_inline_old(tabpage, original_buf, modified_buf)
-    end
-  elseif context.host == "agent_diff" and (context.side == "working" or context.side == "new") then
-    render_agent_diff_inline(bufnr)
+  local modified = require("agent_review.github_mapping").projection(bufnr, context)
+  for _, annotation in ipairs(remote_annotations(modified, bufnr)) do
+    show_thread(modified, annotation, annotation.target.start_line, annotation.target.end_line)
+    render_range(bufnr, annotation)
   end
+
+  if context.host == "codediff" and context.view_side == "new" then
+    render_codediff_inline(modified)
+  elseif context.host == "agent_diff" and (context.side == "working" or context.side == "new") then
+    render_agent_diff_inline(modified)
+  end
+  if not modified.threads then thread_shortcut(bufnr, false) end
+  return modified.threads
+end
+
+function M.github_threads_at_cursor()
+  local line = vim.api.nvim_win_get_cursor(0)[1]
+  local ids = {}
+  -- Recheck the buffer and diff now, even before the next TextChanged event.
+  for _, thread in ipairs(M.refresh_buffer(vim.api.nvim_get_current_buf()) or {}) do
+    if thread.first <= line and line <= thread.last then ids[thread.id] = true end
+  end
+  return ids
 end
 
 function M.sync(context)

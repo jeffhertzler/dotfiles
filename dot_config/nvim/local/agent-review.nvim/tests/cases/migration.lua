@@ -7,6 +7,6 @@ assert(#sessions == 1 and sessions[1].name == "Migrated review")
 assert(require("agent_review.persistence").save_now())
 
 local document = vim.json.decode(table.concat(vim.fn.readfile(vim.env.NVIM_AGENT_REVIEW_STATE), "\n"))
-assert(document.schemaVersion == 2)
+assert(document.schemaVersion == 3)
 assert(#document.sessions == 1)
 assert(document.annotations[1].sessionId == sessions[1].id)

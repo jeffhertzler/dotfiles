@@ -63,7 +63,34 @@ local function navigate(tabpage, annotation)
   })
 end
 
+-- A cold cache has no mapping verdict yet. Only the unmapped filter needs
+-- to wait; ordinary browsing remains available while local Git reads run.
+local request = 0
+local function waiting_for_maps(context, opts, owner_win, active_session)
+  local token, owner_buf = request, vim.api.nvim_get_current_buf()
+  local pending, captured = 0, {}
+  local function ready()
+    pending = pending - 1
+    if pending ~= 0 or request ~= token or context.closed
+      or vim.api.nvim_get_current_win() ~= owner_win or vim.api.nvim_get_current_buf() ~= owner_buf
+      or vim.fn.mode():sub(1, 1) ~= "n" then return end
+    if active_session and context.sessions.current(active_session.workspace) ~= active_session then return end
+    for id, snapshot in pairs(captured) do
+      if context.state.github_snapshot(id) ~= snapshot then return end
+    end
+    M.open(opts)
+  end
+  for id, snapshot in pairs(context.state.github_snapshots()) do
+    if opts.all or id == opts.session then
+      captured[id] = snapshot
+      if not require("agent_review.github_review").maps(id, ready) then pending = pending + 1 end
+    end
+  end
+  return pending > 0
+end
+
 function M.open(opts)
+  request = request + 1
   if type(opts) == "number" then
     opts = { tabpage = opts }
   end
@@ -74,6 +101,7 @@ function M.open(opts)
   opts._context = context
   opts.tabpage = opts.tabpage or vim.api.nvim_get_current_tabpage()
   local tabpage = opts.tabpage
+  local owner_win = opts.winid or vim.api.nvim_get_current_win()
   local scope = require("agent_review.scope")
   local sessions = context.sessions
   -- false pins the absence of a workspace too. Never infer it from picker focus.
@@ -89,31 +117,107 @@ function M.open(opts)
     or (active_session and sessions.annotations(active_session.id))
     or (opts.scope and scope.list(scope_key, context))
     or {}
-  if #annotations == 0 then
+  if opts.origin and opts.origin ~= "local" and opts.origin ~= "github" then
+    vim.notify("Origin must be local or github", vim.log.levels.WARN, { title = "Agent Review" }); return
+  end
+  if opts.state == "unmapped" and opts.origin ~= "local"
+    and waiting_for_maps(context, opts, owner_win, active_session) then return end
+  local items, has_threads = {}, false
+  for _, annotation in ipairs(annotations) do
+    if opts.origin ~= "github" and (not opts.state or opts.state == annotation.status) then
+      table.insert(items, {
+        annotation = annotation,
+        text = string.format("[Private] %s  %s", format_location(annotation), annotation.body:gsub("\n", " ")),
+      })
+    end
+  end
+  if opts.origin ~= "local" then
+    for session_id, stored in pairs(context.state.github_snapshots()) do
+      if opts.all or session_id == opts.session then
+        local snapshot = vim.deepcopy(stored)
+        local github = require("agent_review.github_review")
+        local mapped = github.maps(session_id)
+        for _, thread in ipairs(snapshot.threads) do
+          local mapping = mapped and mapped.threads[thread.id]
+          local has_location = mapping and mapping.mapped
+          local state_label = github.thread_state(thread)
+          local mapping_label = not mapped and thread.kind == "inline" and "checking location"
+            or (has_location and "mapped" or "unmapped")
+          local checkout_label = opts.all and (" · " .. (snapshot.root or sessions.get(session_id).file)) or ""
+          local matches = not opts.state or (opts.state == "unmapped" and not has_location)
+            or (opts.state == "outdated" and thread.outdated)
+            or opts.state == state_label
+          if matches and (not opts.thread_ids or opts.thread_ids[thread.id]) then
+            has_threads = true
+            local first = thread.messages[1]
+            local origin_label = opts.all and string.format("GitHub %s #%d%s", snapshot.pr.repository, snapshot.pr.number, checkout_label) or "GitHub"
+            local location = thread.location and thread.location.path or ""
+            if thread.kind == "inline" then
+              local line = thread.location and (thread.location.line or thread.location.original_line)
+              if line then location = location .. ":" .. line end
+              if opts.thread_ids and thread.location then location = (thread.location.side or "") .. " " .. location end
+              state_label = state_label .. " · " .. mapping_label
+            end
+            local replies = #thread.messages - 1
+            local count = replies > 0 and (" +" .. replies .. (replies == 1 and " reply" or " replies")) or ""
+            local label = string.format("[%s · %s%s]", origin_label, state_label, thread.outdated and " · outdated" or "")
+            local byline = first.author.login .. count
+            if location ~= "" then byline = location .. " · " .. byline end
+            table.insert(items, { snapshot = snapshot, thread = thread, session_id = session_id,
+              text = label .. " " .. byline .. "  " .. first.body:gsub("\n", " ") })
+          end
+        end
+      end
+    end
+  end
+  local snapshot = opts.origin ~= "local" and opts.session and context.state.github_snapshot(opts.session)
+  local remote_title = snapshot and string.format("GitHub · %s #%d — %s · Refreshed %s",
+    snapshot.pr.repository, snapshot.pr.number, snapshot.pr.title, snapshot.completed_at)
+  if #items == 0 then
+    if remote_title then
+      local message = #snapshot.threads == 0 and "No published discussion" or "No matching discussion"
+      vim.notify(remote_title .. "\n" .. message, vim.log.levels.INFO, { title = "Agent Review" })
+    end
     return
   end
-
-  local items = {}
-  for _, annotation in ipairs(annotations) do
-    table.insert(items, {
-      annotation = annotation,
-      text = string.format("%s  %s", format_location(annotation), annotation.body:gsub("\n", " ")),
-    })
+  local function remote_readonly(item)
+    if item and item.thread then
+      vim.notify("GitHub discussions are read-only; use private annotations for local feedback", vim.log.levels.WARN, { title = "Agent Review" })
+      return true
+    end
+    return false
+  end
+  local function open_item(item)
+    if item.thread then require("agent_review.github_review").view(item.snapshot, item.thread, { session_id = item.session_id, winid = owner_win })
+    else navigate(tabpage, item.annotation) end
   end
 
   local ok, snacks = pcall(require, "snacks")
   if ok then
+    local layout = { preset = "select", preview = false }
+    if has_threads then
+      layout.layout = { footer = " Enter: open   g: go to code   Esc: close ", footer_pos = "center" }
+    end
     snacks.picker({
       title = opts.title
+        or (remote_title and "Review comments · " .. remote_title)
         or (opts.all and "All review annotations")
         or (active_session and active_session.name)
         or "Review annotations",
       items = items,
       format = "text",
       focus = "list",
-      layout = { preset = "select", preview = false },
+      layout = layout,
       actions = {
+        navigate_code = function(picker, item)
+          picker:close()
+          if item and not context.closed then
+            if item.thread then require("agent_review").github.navigate(item.thread.id, { session_id = item.session_id, winid = owner_win, expected_pr = item.snapshot.pr })
+            else navigate(tabpage, item.annotation) end
+          end
+        end,
         toggle_resolved = function(picker, item)
+          if remote_readonly(item) then return end
           picker:close()
           if item and not context.closed then
             local review = require("agent_review")
@@ -128,12 +232,14 @@ function M.open(opts)
           end
         end,
         edit_annotation = function(picker, item)
+          if remote_readonly(item) then return end
           picker:close()
           if item and not context.closed then
             require("agent_review").annotation.edit(item.annotation.id, origin)
           end
         end,
         remove_annotation = function(picker, item)
+          if remote_readonly(item) then return end
           picker:close()
           if item and not context.closed and require("agent_review").annotation.remove(item.annotation.id, origin) then
             vim.schedule(function()
@@ -152,13 +258,14 @@ function M.open(opts)
             d = { "remove_annotation", desc = "Remove annotation" },
             e = { "edit_annotation", desc = "Edit annotation" },
             r = { "toggle_resolved", desc = "Resolve or reopen annotation" },
+            g = { "navigate_code", desc = "Navigate verified code location" },
           },
         },
       },
       confirm = function(picker, item)
         picker:close()
         if item and not context.closed then
-          navigate(tabpage, item.annotation)
+          open_item(item)
         end
       end,
     })
@@ -166,13 +273,13 @@ function M.open(opts)
   end
 
   vim.ui.select(items, {
-    prompt = "Review annotations",
+    prompt = remote_title or "Review annotations",
     format_item = function(item)
       return item.text
     end,
   }, function(choice)
     if choice and not context.closed then
-      navigate(tabpage, choice.annotation)
+      open_item(choice)
     end
   end)
 end

@@ -121,6 +121,9 @@ local function validate_comment(comment, index, defaults, batch_ids)
   if comment.id ~= nil and (type(comment.id) ~= "string" or comment.id == "" or comment.id:find("%s")) then
     return nil, failure("id must be a non-empty string without whitespace", index, "id")
   end
+  if state.is_github_id(comment.id) then
+    return nil, failure("Remote IDs are reserved for read-only GitHub records", index, "id")
+  end
   if comment.id and (batch_ids[comment.id] or state.get(comment.id)) then
     return nil, failure("annotation id already exists: " .. comment.id, index, "id")
   end
@@ -371,7 +374,9 @@ local function validate_ids(payload)
     end
     local annotation = state.get(id)
     if not annotation then
-      return nil, failure("annotation not found: " .. id, index, "ids")
+      return nil, failure(state.is_github_id(id)
+        and "GitHub records are read-only; v1 RPC only mutates private annotations"
+        or ("annotation not found: " .. id), index, "ids")
     end
     seen[id] = true
     table.insert(annotations, annotation)
@@ -401,7 +406,9 @@ function M.update(payload)
     end
     local annotation = state.get(update.id)
     if not annotation then
-      return failure("annotation not found: " .. update.id, index, "id")
+      return failure(state.is_github_id(update.id)
+        and "GitHub records are read-only; v1 RPC only mutates private annotations"
+        or ("annotation not found: " .. update.id), index, "id")
     end
     if update.body == nil and update.kind == nil and update.status == nil then
       return failure("update must include body, kind, or status", index, "updates")

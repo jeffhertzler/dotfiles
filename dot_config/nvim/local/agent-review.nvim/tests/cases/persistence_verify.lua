@@ -10,7 +10,7 @@ assert(annotations[1].session_id == annotations[2].session_id)
 local sessions = require("agent_review.sessions").list(nil, { include_archived = true })
 assert(#sessions == 1)
 local document = vim.json.decode(table.concat(vim.fn.readfile(vim.env.NVIM_AGENT_REVIEW_STATE), "\n"))
-assert(document.schemaVersion == 2)
+assert(document.schemaVersion == 3)
 assert(#document.sessions == 1 and document.annotations[1].sessionId)
 
 review.refresh()
