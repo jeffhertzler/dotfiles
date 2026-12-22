@@ -109,6 +109,28 @@ restricted fzf package through Git Bash. Chezmoi links both profiles from
 `~/dev/herdr-command-palette`; it
 does not install the public package directly.
 
+## Windows desktop notifications from WSL
+
+The WSL Herdr client uses `[ui.toast] delivery = "system"` for background
+agent completions and input requests, including remote Arch sessions. Herdr
+0.9.3 calls `notify-send --app-name Herdr -- TITLE [BODY]`. The WSL-only
+`~/.local/bin/notify-send` routes those calls according to the viewing terminal.
+Other invocations go to `/usr/bin/notify-send` if installed.
+
+- **Rex:** The bridge sends OSC 777 to the client's controlling terminal.
+  Rex creates a native Windows notification linking to the originating Rex
+  window and block. Enable Terminal Notifications in Rex's notification settings.
+  Herdr's Linux client passes text, not a pane ID, so clicking returns to the
+  Herdr session but does not switch to a specific agent inside it.
+- **Other WSL terminals:** Windows PowerShell and WinRT show a non-interactive
+  toast. The first one registers **Herdr (WSL)** under the current Windows
+  user's `HKCU\Software\Classes\AppUserModelId\Herdr.WSL`.
+
+After applying, reload each attached client with `Ctrl+A`, `Shift+R`. Test
+with `herdr notification show 'Herdr test' --body 'Windows delivery'` inside
+the attached session and check Windows Notification Center (`Win+N`); the
+CLI's `shown` response alone does not confirm desktop delivery.
+
 ## Scratch terminals (Arch)
 
 `Ctrl+A`, then `t` shows or hides an 80% popup for the current tab, even
