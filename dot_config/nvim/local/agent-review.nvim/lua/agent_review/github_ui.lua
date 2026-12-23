@@ -1,6 +1,22 @@
 -- Presentation shared by the picker preview, discussion and demo handoff.
 local M = {}
 
+-- Snacks redraws dynamic icons on its own refresh timer. Keep the transient
+-- notice out of history and dismiss only this request's notification.
+function M.loading()
+  local snacks = package.loaded.snacks
+  local notifier = snacks and snacks.notifier
+  if not notifier then return end
+  local frames = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+  local id = notifier.notify("Loading GitHub review…", vim.log.levels.INFO, {
+    title = "Agent Review", timeout = false, history = false,
+    opts = function(notice)
+      notice.icon = frames[math.floor(vim.uv.now() / 80) % #frames + 1]
+    end,
+  })
+  if id then return function() notifier.hide(id) end end
+end
+
 -- Display only: GitHub's source Markdown stays intact for RPC and handoff.
 local function prose(text)
   local emoji = require("agent_review.gemoji")

@@ -38,12 +38,49 @@ end
 local selected
 local original_select = vim.ui.select
 vim.ui.select = function(items, opts, callback) selected = { items = items, callback = callback, prompt = opts.prompt } end
-local loaded
-review.github.open(nil, { runner = runner, picker = false }, function(ok, err) assert(ok, err); loaded = true end)
+local loaded, progress, opened
+local real_snacks = package.loaded.snacks
+package.loaded.snacks = {
+  notifier = {
+    notify = function(message, _, opts)
+      assert(not progress and message == "Loading GitHub review…")
+      assert(opts.timeout == false and opts.history == false)
+      progress = {}
+      opts.opts(progress)
+      assert(progress.icon)
+      return progress
+    end,
+    hide = function(id) assert(id and id == progress); progress = nil end,
+  },
+  picker = function()
+    assert(not progress, "dismiss before opening the picker")
+    opened = true
+  end,
+}
+review.github.open(nil, { runner = runner }, function(ok, err) assert(ok, err); loaded = true end)
+assert(progress, "show progress before the first discovery response")
 assert(vim.wait(2000, function() return selected ~= nil end, 10))
+assert(not progress, "no spinner while waiting for a PR choice")
 assert(#selected.items == 2 and loads == 0 and review.github.current() == nil)
 selected.callback(selected.items[1])
+assert(progress, "resume progress after choosing a PR")
 assert(vim.wait(4000, function() return loaded end, 10))
+assert(opened and not progress)
+local function delayed() return { kill = function() end } end
+local first = review.github.refresh({ runner = delayed })
+assert(progress)
+local second = review.github.refresh({ runner = delayed })
+first.cancel()
+assert(progress, "late cancellation must not dismiss the newer request")
+second.cancel()
+assert(not progress)
+local failed
+review.github.refresh({ runner = function(_, _, done) done({ code = 1, stderr = "offline" }) end }, function(ok)
+  assert(not ok and not progress)
+  failed = true
+end)
+assert(vim.wait(2000, function() return failed end, 10))
+package.loaded.snacks = real_snacks
 assert(review.github.current().pr.number == 7 and review.annotation.get(note.id).body == "keep composed private draft")
 local previous = review.github.current()
 selected = nil

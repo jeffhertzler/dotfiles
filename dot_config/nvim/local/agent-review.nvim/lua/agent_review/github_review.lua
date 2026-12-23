@@ -1,6 +1,6 @@
 -- UI orchestration captures the ordinary checkout/session before async work.
 local M = {}
-local pending, generations, prepared = {}, {}, {}
+local pending, prepared = {}, {}
 local function notify(message, level) vim.notify(message, level or vim.log.levels.WARN, { title = "Agent Review" }) end
 local scope = require("agent_review.scope")
 local function current(opts, create)
@@ -70,22 +70,44 @@ function M.open(url, opts, callback)
   local session, store = origin.session, origin.store
   local owner_win, owner_buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
   local id = session.id
-  generations[id] = (generations[id] or 0) + 1
-  local generation = generations[id]
   if pending[id] then pending[id].cancel() end
+  -- One handle owns discovery, PR selection, loading and revision mapping.
+  -- A superseded callback must never dismiss its successor's notification.
+  local handle, request, dismiss = {}, nil, nil
+  pending[id] = handle
+  local function progress(show)
+    if show and not dismiss and opts.picker ~= false then
+      dismiss = require("agent_review.github_ui").loading()
+    elseif not show and dismiss then
+      dismiss()
+      dismiss = nil
+    end
+  end
+  local function finish()
+    if pending[id] == handle then pending[id] = nil end
+    progress(false)
+  end
+  function handle.cancel()
+    if pending[id] ~= handle then return end
+    finish()
+    if request then request.cancel() end
+  end
   local function valid()
+    if pending[id] ~= handle then return false end
     if origin.from_directory and scope.github(owner_buf, owner_win) ~= session.workspace then return false end
-    return generations[id] == generation and store.sessions.active(session.workspace) == session
+    return store.sessions.active(session.workspace) == session
   end
   local function failure(message)
+    finish()
     if callback then callback(false, message) else notify(message .. "; cached comments retained", vim.log.levels.ERROR) end
   end
   local function load(selected_url)
-    if not valid() then return end
-    pending[id] = require("agent_review.github").new({ runner = opts.runner }).load(selected_url,
+    if not valid() then finish(); return end
+    progress(true)
+    request = require("agent_review.github").new({ runner = opts.runner }).load(selected_url,
       { cwd = session.root or vim.fs.dirname(session.file) }, function(snapshot, load_error)
-      if generations[id] ~= generation then return end
-      pending[id] = nil
+      if pending[id] ~= handle then return end
+      request = nil
       if not valid() then failure("Review session changed; result discarded"); return end
       if not snapshot then failure(load_error); return end
       snapshot.root = session.root
@@ -94,7 +116,9 @@ function M.open(url, opts, callback)
       store.state.set_github_snapshot(id, validated[id])
       -- Discussion remains readable even when code objects/history are missing.
       local function ready()
-        if not valid() then return end
+        local active = valid()
+        finish()
+        if not active then return end
         require("agent_review.render").refresh_visible()
         if callback then callback(true) end
         if opts.picker ~= false and vim.api.nvim_get_current_win() == owner_win and vim.api.nvim_get_current_buf() == owner_buf
@@ -108,9 +132,10 @@ function M.open(url, opts, callback)
   if url then load(url)
   else
     if not session.root then failure("PR discovery requires a Git checkout; use an explicit URL"); return nil end
-    pending[id] = require("agent_review.github").new({ runner = opts.runner }).discover({ cwd = session.root, hostname = opts.hostname }, function(candidates, discovery_error)
-      if generations[id] ~= generation then return end
-      pending[id] = nil
+    progress(true)
+    request = require("agent_review.github").new({ runner = opts.runner }).discover({ cwd = session.root, hostname = opts.hostname }, function(candidates, discovery_error)
+      if pending[id] ~= handle then return end
+      request = nil
       if not valid() then failure("Review session changed; result discarded"); return end
       if not candidates then failure(discovery_error); return end
       if #candidates == 0 then failure("No published PR found for the current branch"); return end
@@ -118,20 +143,18 @@ function M.open(url, opts, callback)
       if vim.api.nvim_get_current_win() ~= owner_win or vim.api.nvim_get_current_buf() ~= owner_buf then
         failure("Editor focus changed; PR selection cancelled"); return
       end
+      progress(false)
       vim.ui.select(candidates, { prompt = "Choose GitHub PR (multiple candidates)", format_item = function(candidate)
         return string.format("%s #%d — %s", candidate.repository, candidate.number, candidate.title)
       end }, function(choice)
-        if not valid() then return end
-        if choice then load(choice.url)
-        elseif callback then callback(false, "PR selection cancelled") end
+        if not valid() then finish(); return end
+        if choice then load(choice.url); return end
+        finish()
+        if callback then callback(false, "PR selection cancelled") end
       end)
     end)
   end
-  return { cancel = function()
-    if generations[id] ~= generation then return end
-    generations[id] = generation + 1
-    if pending[id] then pending[id].cancel(); pending[id] = nil end
-  end }
+  return handle
 end
 
 function M.refresh(opts, callback)
@@ -148,8 +171,7 @@ function M.clear_cache(opts)
   local origin, err = current(opts)
   if not origin then notify(err); return false end
   local id = origin.session.id
-  generations[id] = (generations[id] or 0) + 1
-  if pending[id] then pending[id].cancel(); pending[id] = nil end
+  if pending[id] then pending[id].cancel() end
   if prepared[id] and prepared[id].request then prepared[id].request.cancel() end
   prepared[id] = nil
   origin.store.state.set_github_snapshot(id, nil)
