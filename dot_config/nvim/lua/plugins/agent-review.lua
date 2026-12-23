@@ -18,12 +18,14 @@ return {
       { "<leader>rgo", "<cmd>AgentReview github open<cr>", desc = "Open current branch's PR" },
       { "<leader>rgr", "<cmd>AgentReview github refresh<cr>", desc = "Refresh cached PR" },
       { "<leader>rgl", "<cmd>AgentReview list --origin=github<cr>", desc = "List GitHub discussions" },
+      { "<leader>rgp", "<cmd>AgentReview github report<cr>", desc = "Read Pi review report" },
+      { "<leader>rgt", "<cmd>AgentReview github triage<cr>", desc = "Stage PR triage request for Pi" },
       { "<leader>rga", "<cmd>AgentReview list --origin=github --state=addressed<cr>", desc = "Addressed locally" },
       { "<leader>rgn", "<cmd>AgentReview list --origin=github --state=unaddressed<cr>", desc = "Not addressed locally" },
       {
         "<leader>rgc",
         function()
-          if vim.fn.confirm("Clear the cached PR for this review session?", "&Clear\n&Cancel", 2) == 1 then
+          if vim.fn.confirm("Clear the cached PR and Pi report for this review session?", "&Clear\n&Cancel", 2) == 1 then
             require("agent_review").github.clear_cache()
           end
         end,

@@ -52,4 +52,14 @@ invalid show --all
 invalid show ''
 invalid show $'THREAD_1\nTHREAD_2'
 invalid resolve THREAD_1
+run report | jq -e '.operation == "github.report"' >/dev/null
+invalid report --stdin
+invalid report --all
+save() { env -i HOME="$tmp" PATH="$tmp" bash "$cli" --server fixture github report --stdin; }
+printf '%s' '{"schemaVersion":1,"token":"abc","summary":"Ready","items":[]}' | save |
+  jq -e '.operation == "github.report.save" and .payload.summary == "Ready" and .payload.items == []' >/dev/null
+for bad in '42' '[]' '{} {}' '' '{'; do
+  if printf '%s' "$bad" | save 2>/dev/null; then exit 1; fi
+done
+if jq -cn '{summary:("x"*49153)}' | save 2>/dev/null; then exit 1; fi
 printf 'PASS github_cli.sh\n'

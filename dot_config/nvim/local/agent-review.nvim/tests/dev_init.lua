@@ -10,7 +10,13 @@ vim.api.nvim_create_autocmd("TextYankPost", {
 
 -- Install before either profile initializes Bridge (including composed prompts).
 local function preview(message, opts, done)
-  if opts.context_kind == "github_review" then
+  if opts.context_kind == "github_triage" then
+    local buf = vim.api.nvim_create_buf(false, true)
+    local lines = vim.split(message, "\n", { plain = true })
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, "wipe"
+    require("agent_review.github_ui").popup(buf, "Pi triage · nothing sent", "Esc: close", lines)
+  elseif opts.context_kind == "github_review" then
     local buf = vim.api.nvim_create_buf(false, true)
     local full = vim.split(message, "\n", { plain = true })
     local refs = vim.fn.index(full, "## References") + 1

@@ -62,6 +62,12 @@ end
 
 function M.open(url, opts, callback)
   opts = opts or {}
+  if opts.picker ~= false and (vim.b.agent_review_github or {}).report then
+    if not require("agent_review.github_report_ui").leave() then
+      if callback then callback(false, "Reopen the current review before refreshing") end
+      return
+    end
+  end
   local origin, err = current(opts, true)
   if not origin then
     if callback then callback(false, err) else notify(err) end
@@ -123,7 +129,12 @@ function M.open(url, opts, callback)
         if callback then callback(true) end
         if opts.picker ~= false and vim.api.nvim_get_current_win() == owner_win and vim.api.nvim_get_current_buf() == owner_buf
           and vim.fn.mode():sub(1, 1) == "n" then
-          require("agent_review.picker").open({ _context = store, session = id, _scope = session.workspace })
+          local status = store.state.github_reports()[id] and require("agent_review.github_report").inspect(id)
+          if status and status.report then
+            require("agent_review.github_report_ui").open(require("agent_review.github_handoff").bind(id, owner_win), status)
+          else
+            require("agent_review.picker").open({ _context = store, session = id, _scope = session.workspace })
+          end
         end
       end
       if M.maps(id, ready) then ready() end

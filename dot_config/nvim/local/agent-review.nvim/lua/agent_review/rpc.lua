@@ -547,6 +547,7 @@ local function github_source()
   local bufnr = vim.api.nvim_get_current_buf()
   if contexts.metadata(bufnr) then return nil, "GitHub review is unavailable in Pi feedback buffers" end
   local viewer = vim.b[bufnr].agent_review_github
+  local picker_session = vim.b[bufnr].agent_review_picker_session
   if viewer ~= nil then
     if type(viewer) ~= "table" or not positive_integer(viewer.owner_win)
       or not vim.api.nvim_win_is_valid(viewer.owner_win)
@@ -555,18 +556,17 @@ local function github_source()
     end
     bufnr = vim.api.nvim_win_get_buf(viewer.owner_win)
   end
-  local context = code_context(bufnr)
-  if not context or not context.path then return nil, "Open a code buffer with an active review session" end
-  local workspace = require("agent_review.scope").key(context.root, context.path)
+  local workspace, context = require("agent_review.scope").github(bufnr, viewer and viewer.owner_win)
+  if not workspace then return nil, "Open the checkout with the active review session" end
   local session = sessions.active(workspace)
   if not session or session.status ~= "active" or session.workspace ~= workspace or session.root ~= context.root
-    or (viewer and viewer.session_id ~= session.id) then
+    or (viewer and viewer.session_id ~= session.id) or (picker_session and picker_session ~= session.id) then
     return nil, "No matching active review session for this checkout"
   end
   local snapshot = state.github_snapshot(session.id)
   if not snapshot or snapshot.root ~= session.root then return nil, "No cached PR for this session and checkout" end
   if viewer and (not vim.deep_equal(viewer.expected_pr, snapshot.pr)
-    or not vim.iter(snapshot.threads):any(function(thread) return thread.id == viewer.thread_id end)) then
+    or (not viewer.report and not vim.iter(snapshot.threads):any(function(thread) return thread.id == viewer.thread_id end))) then
     return nil, "Cached PR changed; reopen the GitHub discussion"
   end
   return { id = session.id, snapshot = snapshot }
@@ -599,7 +599,7 @@ local function github_thread(origin, thread, full)
   return result
 end
 
-local function github_read(request)
+local function github_request(request)
   local full = request.operation == "github.show"
   local payload = request.payload
   if payload == nil then payload = vim.empty_dict() end
@@ -608,6 +608,15 @@ local function github_read(request)
     if key ~= "operation" and key ~= "payload" and key ~= "schemaVersion" then
       return failure("unsupported GitHub request field", nil, key)
     end
+  end
+  if request.operation == "github.report.save" then
+    if request.schemaVersion ~= nil and request.schemaVersion ~= 1 then return failure("unsupported schemaVersion") end
+    local origin, err = github_source()
+    if not origin then return failure(err) end
+    local ok, reason = require("agent_review.github_report").save(origin.id, payload)
+    if not ok then return failure(reason) end
+    vim.schedule(function() require("agent_review.github_report_ui").saved(origin.id, origin.snapshot) end)
+    return { ok = true, schemaVersion = 1, sessionId = origin.id, token = payload.token }
   end
   for key in pairs(payload) do
     if key ~= "schemaVersion" and not (full and key == "ids") then
@@ -644,8 +653,11 @@ local function github_read(request)
   for index, thread in ipairs(source) do threads[index] = github_thread(origin, thread, full) end
   local pr = snapshot.pr
   local comparison = type(snapshot.comparison) == "table" and snapshot.comparison or nil
+  local status, reason = require("agent_review.github_report").inspect(origin.id)
+  if not status then return failure(reason) end
   return {
     ok = true, schemaVersion = 1, origin = "github", sessionId = origin.id, root = snapshot.root,
+    token = status.token, assessment = request.operation == "github.report" and status or nil,
     cached = true, completedAt = snapshot.completed_at,
     pr = {
       hostname = pr.hostname, repository = pr.repository, repositoryId = pr.repository_id,
@@ -677,8 +689,9 @@ function M.dispatch(request)
     return M.list(request.payload or {})
   elseif request.operation == "context" then
     return M.context()
-  elseif request.operation == "github.list" or request.operation == "github.show" then
-    return github_read(request)
+  elseif request.operation == "github.list" or request.operation == "github.show"
+    or request.operation == "github.report" or request.operation == "github.report.save" then
+    return github_request(request)
   end
   return failure("unsupported operation: " .. tostring(request.operation), nil, "operation")
 end

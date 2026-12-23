@@ -226,11 +226,11 @@ end
 
 -- Shared order for the picker and next/previous. Ordinary threads keep their
 -- identity; only the temporary display copies carry presentation metadata.
-function M.rows(threads, expand)
+function M.rows(threads, expand, include_empty)
   local rows, excerpts, reports = {}, {}, {}
   for _, thread in ipairs(threads) do
     local msg = thread.messages[1]
-    if not (thread.kind == "review" and thread.review_state == "COMMENTED" and not msg.body:find("%S")) then
+    if include_empty or not (thread.kind == "review" and thread.review_state == "COMMENTED" and not msg.body:find("%S")) then
       local parts = M.findings(thread)
       if parts then
         for _, part in ipairs(parts) do excerpts[#excerpts + 1] = vim.tbl_extend("force", thread, { finding = part }) end

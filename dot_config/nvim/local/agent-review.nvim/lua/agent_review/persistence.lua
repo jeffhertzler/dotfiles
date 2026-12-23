@@ -251,6 +251,10 @@ local function decode(contents)
     table.insert(annotations, annotation)
   end
 
+  if document.githubReports ~= nil and (document.schemaVersion ~= 3
+    or context ~= require("agent_review.context").ordinary()) then
+    return nil, "unexpected GitHub reports in review state"
+  end
   if document.githubAddressed ~= nil and (document.schemaVersion ~= 3
     or context ~= require("agent_review.context").ordinary()) then
     return nil, "unexpected GitHub addressed markers in review state"
@@ -320,6 +324,10 @@ local function decode(contents)
       end
     end
   end
+  if document.githubReports ~= nil and not require("agent_review.github_report").validate(
+    document.githubReports, github_snapshots, session_by_id) then
+    return nil, "invalid GitHub report or cache binding"
+  end
   if document.githubAddressed ~= nil and not validate_addressed(document.githubAddressed, session_by_id) then
     return nil, "invalid GitHub addressed markers"
   end
@@ -330,6 +338,7 @@ local function decode(contents)
     github_snapshots = github_snapshots,
     github_id_hashes = id_hashes,
     github_addressed = document.githubAddressed,
+    github_reports = document.githubReports,
     migrated = document.schemaVersion ~= 3,
   }
 end
@@ -363,7 +372,7 @@ function M.load()
   end
 
   state.replace(decoded.annotations)
-  state.replace_github_snapshots(decoded.github_snapshots, decoded.github_id_hashes)
+  state.replace_github_snapshots(decoded.github_snapshots, decoded.github_id_hashes, decoded.github_reports)
   state.replace_github_addressed(decoded.github_addressed)
   if decoded.migrate_annotations then
     sessions.migrate_annotations(decoded.annotations)
@@ -396,8 +405,10 @@ function M.save_now()
     table.insert(serialized_sessions, serialize_session(session))
   end
   local addressed = state.github_addressed_markers()
+  local reports = state.github_reports()
   local document = {
     schemaVersion = 3,
+    githubReports = next(reports) and reports or nil,
     githubAddressed = next(addressed) and addressed or nil,
     githubSnapshots = vim.deepcopy(state.github_snapshots()),
     githubIdHashes = next(state.github_id_hashes()) and state.github_id_hashes() or nil,

@@ -264,6 +264,16 @@ remains mock-tested; no working conversation was contacted.
 Exit: Pi can work from selected reviewer feedback without automatically posting,
 resolving, replacing composed input, or touching feedback-reader drafts.
 
+### 2a. Local Pi review reports
+
+- [x] Let the existing Pi conversation maintain a source-linked assessment
+  through an explicit whole-PR request, separate from selected-thread staging.
+- [x] Bind reports to the ordinary checkout/session, PR identity and published
+  snapshot. Preserve them on same-PR refresh, compare changes independently
+  of local markers and reject saves based on superseded content.
+- [x] Show new activity before the last report and keep the cleaned discussions
+  directly accessible. No background agent, remote writes or manual triage.
+
 ### 3. Explicit remote actions
 
 - Add reply and resolve/reopen actions with visible target and permission checks.

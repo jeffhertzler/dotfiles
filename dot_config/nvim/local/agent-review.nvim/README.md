@@ -73,6 +73,8 @@ All command interactions live under one command with completion:
 :AgentReview github open
 :AgentReview github open https://github.com/OWNER/REPO/pull/NUMBER
 :AgentReview github refresh
+:AgentReview github report
+:AgentReview github triage
 :AgentReview github thread
 :AgentReview github next
 :AgentReview github previous
@@ -98,6 +100,35 @@ uses the current branch's configured push/upstream repository and exact remote
 head branch, including forks. Multiple candidates require an explicit choice;
 ambiguous Git configurations need an explicit URL. HTTPS URLs support GitHub
 Enterprise hostnames as well as github.com.
+
+### Pi review report
+
+1. Open the branch PR (`Space r g o`) or refresh its cache (`Space r g r`).
+2. Press `t` in the list or report, or `Space r g t` from the checkout.
+   This stages a **whole-PR triage request** in your existing Pi input without
+   submitting it. Submit it when ready. Use `s` instead for selected comments.
+3. Press `Space r g p` (or `p` in the list) to read the result. The report
+   updates in place if open. Move to an item and press Enter for the source
+   discussion or a list of its sources. Press `l` for all discussions.
+   `Space r g l` always opens the list directly.
+
+After the first report, opening or refreshing the same PR shows the report
+first. Refresh compares published messages, replies, resolution, PR metadata
+and revisions with what Pi read. Changes appear above the previous assessment.
+Pi only reassesses on request; there is no polling or background inference.
+The GitHub count is independent of Pi's conclusions. This is a report on
+cached discussions, not live CI or merge readiness. Switching PRs or clearing
+the cache drops that session's report.
+
+The request pins the Neovim socket and a token for the checkout, session,
+PR and cached inputs. `agent-review --server SOCKET github report` returns
+the thread index and assessment; `github show` reads the published messages.
+`github report --stdin` replaces the local report only if the token and
+all source thread IDs still match. These RPC v1 operations are
+`github.report` and `github.report.save`. Neither the report nor its links
+are private annotations. See the agent-review skill for the JSON format.
+
+### Reading discussions
 
 To read an inline comment, put the cursor on the **code line**, not the virtual
 box, and press `<leader>rt` (`Space r t` in the demo). Any highlighted line of a
@@ -484,6 +515,8 @@ review.ui.workspaces(opts)
 
 review.github.open(url_or_nil, opts, callback)
 review.github.refresh(opts, callback)
+review.github.report() -- read the local Pi assessment
+review.github.triage() -- stage a whole-PR request, without submission
 review.github.current(opts)
 review.github.mapping(thread_id, opts, callback)
 review.github.thread() -- read the discussion at the cursor

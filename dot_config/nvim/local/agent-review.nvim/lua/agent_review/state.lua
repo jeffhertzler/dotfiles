@@ -3,6 +3,7 @@ local M = {}
 
 local annotations = {}
 local github_snapshots = {}
+local github_reports = {}
 local github_id_hashes = {}
 local github_thread_keys = {}
 local addressed = {}
@@ -116,14 +117,26 @@ function M.github_id_hashes()
   return github_id_hashes
 end
 
+function M.github_reports()
+  return github_reports
+end
+
 function M.set_github_snapshot(session_id, snapshot)
+  local previous = github_snapshots[session_id]
+  if github_reports[session_id] and (not snapshot or not previous
+    or previous.root ~= snapshot.root or previous.pr.hostname:lower() ~= snapshot.pr.hostname:lower()
+    or previous.pr.repository_id ~= snapshot.pr.repository_id or previous.pr.id ~= snapshot.pr.id
+    or previous.pr.number ~= snapshot.pr.number) then
+    github_reports[session_id] = nil
+  end
   github_thread_keys[session_id] = snapshot and index_snapshot(snapshot) or nil
   github_snapshots[session_id] = vim.deepcopy(snapshot)
   notify_change()
 end
 
-function M.replace_github_snapshots(snapshots, id_hashes)
+function M.replace_github_snapshots(snapshots, id_hashes, reports)
   github_snapshots = snapshots or {}
+  github_reports = reports or {}
   github_id_hashes = id_hashes or {}
   github_thread_keys = {}
   for id, snapshot in pairs(github_snapshots) do github_thread_keys[id] = index_snapshot(snapshot) end

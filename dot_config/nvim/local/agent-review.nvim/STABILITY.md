@@ -26,6 +26,10 @@ and selected discussion handoff to Pi.
 - Stage only deliberately selected published threads via Agent Bridge without
   submitting. Track addressed status locally and explicitly read cached GitHub
   summaries or selected discussions via `agent-review github list|show`.
+- Stage a whole-PR triage request for Pi separately. Local reports reference
+  published threads, not private annotations. Optional `githubReports` in v3
+  stores the assessment and a digest baseline. Stale assessments stay labeled;
+  mismatched tokens, missing sources and failed saves cannot replace a report.
 
 ## Public boundaries
 

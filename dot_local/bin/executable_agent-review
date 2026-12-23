@@ -10,6 +10,8 @@ Commands:
   list [--all]                  List current-session annotations
   github list                   Summarize cached GitHub threads (no bodies)
   github show THREAD_ID...      Read selected cached discussions and replies
+  github report                 Show cached threads, token and Pi assessment
+  github report --stdin         Save local Pi assessment (requires --server)
   apply [FILE|-]                Atomically import annotation JSON
   update [FILE|-]               Update annotations from JSON
   resolve ID...                 Resolve annotations
@@ -19,7 +21,9 @@ EOF
 }
 
 server=${NVIM_SERVER:-}
+explicit_server=false
 if [[ ${1:-} == --server ]]; then
+  explicit_server=true
   server=${2:?--server requires a socket}
   shift 2
 fi
@@ -103,6 +107,16 @@ fi
 if [[ $command == github ]]; then
   if [[ $# -eq 1 && $1 == list ]]; then
     request='{"operation":"github.list","payload":{"schemaVersion":1}}'
+  elif [[ $# -eq 1 && $1 == report ]]; then
+    request='{"operation":"github.report","payload":{"schemaVersion":1}}'
+  elif [[ $# -eq 2 && $1 == report && $2 == --stdin ]]; then
+    if ! "$explicit_server"; then
+      printf 'agent-review: use --server SOCKET to save a report in the intended editor\n' >&2
+      exit 2
+    fi
+    request=$(jq -ces 'if length == 1 and (.[0]|type) == "object" and (.[0]|tojson|utf8bytelength) <= 49152
+      then {operation:"github.report.save",payload:.[0]}
+      else error("expected one report object up to 48 KiB") end') || exit 2
   elif [[ ${1:-} == show && $# -gt 1 && $# -le 501 ]]; then
     shift
     for id in "$@"; do
@@ -113,7 +127,7 @@ if [[ $command == github ]]; then
     done
     request=$(jq -cn --args '{operation:"github.show",payload:{schemaVersion:1,ids:$ARGS.positional}}' -- "$@")
   else
-    printf 'Usage: agent-review github list | github show THREAD_ID... (1–500 IDs)\n' >&2
+    printf 'Usage: agent-review github list | github show THREAD_ID... (1–500 IDs) | github report [--stdin]\n' >&2
     exit 2
   fi
 fi

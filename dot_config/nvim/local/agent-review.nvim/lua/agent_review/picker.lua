@@ -96,6 +96,9 @@ function M.open(opts)
     opts = { tabpage = opts }
   end
   opts = vim.tbl_extend("force", {}, opts or {})
+  if opts.origin == "github" and (vim.b.agent_review_github or {}).report then
+    if not require("agent_review.github_report_ui").leave() then return end
+  end
   local context = require("agent_review.context").for_operation(opts)
   if context.closed then return end
   local origin = { _context = context }
@@ -148,7 +151,7 @@ function M.open(opts)
         local mapped = github.maps(session_id)
         local checkout = opts.all and (snapshot.root or sessions.get(session_id).file) or nil
         local origin_label = checkout and string.format("GitHub %s #%d · %s", snapshot.pr.repository, snapshot.pr.number, checkout) or "GitHub"
-        local rows, reports = reading.rows(snapshot.threads, opts.all or opts.state or opts.thread_ids)
+        local rows, reports = reading.rows(snapshot.threads, opts.all or opts.state or opts.thread_ids, opts.report_sources)
         if opts._reports then rows = reports end
         local recent_comment
         for _, thread in ipairs(rows) do
@@ -182,7 +185,8 @@ function M.open(opts)
             local body = thread.finding and thread.finding.title or reading.body(first)
             body = require("agent_review.github_ui").display_body(body)
             local summary = vim.trim(body:gsub("%s+", " "))
-            local subject = opts.thread_ids and location or reading.label(thread, location, summary, github.thread_state(thread))
+            local subject = opts.thread_ids and location ~= "" and location
+              or reading.label(thread, location, summary, github.thread_state(thread))
             local status = label:sub(2, -2):gsub(" · checking location", "")
             local item = { snapshot = snapshot, thread = thread, session_id = session_id,
               subject = subject, replies = count, summary = summary, status = status, addressed = addressed,
@@ -288,13 +292,20 @@ function M.open(opts)
       end
       return chunks
     end
+    local binding = snapshot and has_threads and bindings[opts.session]
+    local function report_action(picker, action)
+      if context.closed then return end
+      picker:close()
+      require("agent_review.github_report_ui")[action](binding)
+    end
     local function hints(layout)
       local box = layout.layout
       if box.box == "vertical" and box.min_height then
         box.min_height = math.min(box.min_height, math.max(1, vim.o.lines - 6))
       end
       if box.box == "horizontal" and box[1] and box[1].box then box = box[1] end
-      box.footer = " Enter: open   g: code   Tab: select   s: stage "
+      box.footer = binding and " Enter: open  g: code  s: stage  t: triage PR  p: report "
+        or " Enter: open   g: code   Tab: select   s: stage "
       box.footer_pos = "center"
     end
     local title = snapshot and ("Review · " .. snapshot.pr.repository .. " #" .. snapshot.pr.number)
@@ -316,11 +327,14 @@ function M.open(opts)
         -- opened this picker, not an arbitrary visible code buffer.
         for _, pane in ipairs({ picker.list, picker.input }) do
           vim.b[pane.win.buf].agent_review_picker_owner = owner_win
+          if binding then vim.b[pane.win.buf].agent_review_picker_session = binding.id end
         end
       end or nil,
       layout = has_threads and { config = hints } or { preset = "select", preview = false },
       actions = {
         stage_threads = has_threads and stage_threads or nil,
+        pi_report = binding and function(picker) report_action(picker, "open") end or nil,
+        pi_triage = binding and function(picker) report_action(picker, "triage") end or nil,
         navigate_code = function(picker, item)
           if item and item.reports then return end
           if item and item.thread and item.thread.finding then
@@ -377,6 +391,10 @@ function M.open(opts)
             r = { "toggle_resolved", desc = "Resolve or reopen annotation" },
             g = { "navigate_code", desc = "Navigate verified code location" },
             s = has_threads and { "stage_threads", desc = "Stage selected GitHub discussions for an agent" } or nil,
+            ["<leader>rgp"] = binding and { "pi_report", desc = "Read Pi review report" } or nil,
+            ["<leader>rgt"] = binding and { "pi_triage", desc = "Stage PR triage request" } or nil,
+            p = binding and { "pi_report", desc = "Read Pi review report" } or nil,
+            t = binding and { "pi_triage", desc = "Ask Pi to triage the whole PR" } or nil,
           },
         },
       },
