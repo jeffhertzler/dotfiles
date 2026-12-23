@@ -115,7 +115,13 @@ navigation within that session's filtered list. The source stays put until
 you explicitly jump with Enter. Bare `n` and `p` keep their normal meanings.
 
 The picker uses your Snacks layout when GitHub discussions are present.
-Moving through the results previews each conversation or private note.
+GitHub rows show the date of the latest published message or reply, newest
+first. Edits to old reports do not count as new comments. The open-thread
+count covers unresolved inline and file threads, not notes in review summaries.
+Previewing a standalone PR comment can show the previous same-day comment
+for context. It is not treated as a reply or included in the selection.
+The discussion shows authors and UTC timestamps. Press `za` there to expand
+or collapse long patches; staging still includes the selected patch.
 GitHub comments display Unicode emoji using the bundled
 [github/gemoji mapping](lua/agent_review/gemoji.lua). Unknown and image-only
 shortcodes stay as text. Whole-discussion staging keeps the original Markdown.

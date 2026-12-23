@@ -130,6 +130,7 @@ function M.open(opts)
   if opts.state == "unmapped" and opts.origin ~= "local"
     and waiting_for_maps(context, opts, owner_win, active_session) then return end
   local items, has_threads, bindings = {}, false, {}
+  local unresolved = 0
   for _, annotation in ipairs(annotations) do
     if opts.origin ~= "github" and (not opts.state or opts.state == annotation.status) then
       table.insert(items, {
@@ -149,6 +150,7 @@ function M.open(opts)
         local origin_label = checkout and string.format("GitHub %s #%d · %s", snapshot.pr.repository, snapshot.pr.number, checkout) or "GitHub"
         local rows, reports = reading.rows(snapshot.threads, opts.all or opts.state or opts.thread_ids)
         if opts._reports then rows = reports end
+        local recent_comment
         for _, thread in ipairs(rows) do
           local mapping = mapped and mapped.threads[thread.id]
           local has_location = mapping and mapping.mapped
@@ -163,6 +165,7 @@ function M.open(opts)
           local first = thread.messages[1]
           if matches and (not opts.thread_ids or opts.thread_ids[thread.id]) then
             has_threads = true
+            if thread.resolved == false then unresolved = unresolved + 1 end
             local location = thread.location and thread.location.path or ""
             if thread.kind == "inline" then
               local line = thread.location and (thread.location.line or thread.location.original_line)
@@ -181,14 +184,26 @@ function M.open(opts)
             local summary = vim.trim(body:gsub("%s+", " "))
             local subject = opts.thread_ids and location or reading.label(thread, location, summary, github.thread_state(thread))
             local status = label:sub(2, -2):gsub(" · checking location", "")
-            table.insert(items, { snapshot = snapshot, thread = thread, session_id = session_id,
+            local item = { snapshot = snapshot, thread = thread, session_id = session_id,
               subject = subject, replies = count, summary = summary, status = status, addressed = addressed,
-              checkout = checkout,
-              text = label .. " " .. byline .. "  " .. (thread.finding and thread.finding.path .. " " or "") .. summary })
+              activity = reading.activity(thread), checkout = checkout,
+              text = label .. " " .. byline .. "  " .. (thread.finding and thread.finding.path .. " " or "") .. summary }
+            -- PR-level comments have no reply links. Show the preceding
+            -- same-day comment for context in the preview, not the selection.
+            if thread.kind == "discussion" and not thread.report and item.activity then
+              if recent_comment and recent_comment.activity:sub(1, 10) == item.activity:sub(1, 10) then
+                recent_comment.earlier = thread
+              end
+              recent_comment = item
+            end
+            items[#items + 1] = item
           end
         end
         if not opts._reports and #reports > 0 then
-          items[#items + 1] = { reports = reports, text = "▸ Approvals and reports (" .. #reports .. ")" }
+          local latest = reports[1]
+          local date = reading.date(reading.activity(latest))
+          local recent = date ~= "" and (" · " .. date .. " " .. latest.report:lower()) or ""
+          items[#items + 1] = { reports = reports, text = "▸ Approvals and reports (" .. #reports .. ")" .. recent }
         end
       end
     end
@@ -254,6 +269,8 @@ function M.open(opts)
       local lead = not item.checkout and not opts.thread_ids and (item.thread.finding
         or (item.thread.location and item.thread.resolved and headline ~= ""))
       local chunks = {}
+      local date = reading.date(item.activity)
+      if date ~= "" then chunks[#chunks + 1] = { date .. "  ", "Comment" } end
       if item.thread.finding and lead then chunks[#chunks + 1] = { "excerpt  ", "Comment" } end
       if not lead then chunks[#chunks + 1] = { item.subject, "SnacksPickerFile" } end
       if item.checkout then
@@ -265,13 +282,9 @@ function M.open(opts)
       if item.addressed then chunks[#chunks + 1] = { " ✓", "DiagnosticOk" } end
       if item.thread.outdated then chunks[#chunks + 1] = { " outdated", "DiagnosticWarn" } end
       if item.replies ~= "" and not lead then chunks[#chunks + 1] = { item.replies, "Comment" } end
-      local first = item.thread.messages[1]
       chunks[#chunks + 1] = { (lead and item.thread.finding and "" or "  ") .. headline }
       if lead then
         chunks[#chunks + 1] = { "  " .. (item.thread.finding and item.thread.finding.short or item.subject) .. item.replies, "SnacksPickerFile" }
-      end
-      if (item.summary == "" or item.thread.report) and first.created_at then
-        chunks[#chunks + 1] = { "  " .. first.created_at:sub(1, 16):gsub("T", " "), "Comment" }
       end
       return chunks
     end
@@ -284,9 +297,13 @@ function M.open(opts)
       box.footer = " Enter: open   g: code   Tab: select   s: stage "
       box.footer_pos = "center"
     end
+    local title = snapshot and ("Review · " .. snapshot.pr.repository .. " #" .. snapshot.pr.number)
+    if title and not opts.state and not opts.thread_ids and not opts._reports then
+      title = title .. " · " .. unresolved .. (unresolved == 1 and " open thread" or " open threads")
+    end
     snacks.picker({
       title = opts.title
-        or (snapshot and ("Review · " .. snapshot.pr.repository .. " #" .. snapshot.pr.number))
+        or title
         or (opts.all and "All review annotations")
         or (active_session and active_session.name)
         or "Review annotations",

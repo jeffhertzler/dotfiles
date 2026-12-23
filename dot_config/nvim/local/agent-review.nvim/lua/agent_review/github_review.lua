@@ -321,7 +321,7 @@ function M.navigate(thread_id, opts, callback)
 end
 
 function M.thread_state(thread)
-  if thread.finding then return "Review excerpt · outside diff" end
+  if thread.finding then return "Review excerpt · outside diff · no GitHub resolution status" end
   if thread.kind == "inline" or thread.kind == "file" then
     return thread.resolved and "resolved" or "open"
   end
@@ -404,7 +404,8 @@ function M.view(snapshot, thread, opts)
   local same_pr = cached and same_comparison(cached.snapshot.pr, snapshot.pr)
   local mapping = same_pr and cached.result and cached.result.threads[thread.id]
   local ui = require("agent_review.github_ui")
-  local messages, cleaned = ui.messages(thread)
+  local expanded = false
+  local messages, cleaned, layout = ui.messages(thread)
   local addressed = require("agent_review.context").ordinary().state.github_addressed(opts.session_id, thread.id)
   local bufnr = vim.api.nvim_create_buf(false, true)
   local ns = vim.api.nvim_create_namespace("agent_review_github_view")
@@ -428,6 +429,7 @@ function M.view(snapshot, thread, opts)
       title, hints = "Review details", "d: conversation   Esc: close"
     else
       title, hints = ui.subject(thread), footer
+      if expanded then hints = "za: collapse   " .. footer end
       local status = M.thread_state(thread) .. (thread.outdated and " · outdated" or "")
       if addressed then status = status .. " · Local: addressed" end
       if thread.kind == "inline" and mapping and not mapping.mapped then status = status .. " · Unmapped" end
@@ -440,10 +442,8 @@ function M.view(snapshot, thread, opts)
     if details then
       ui.highlight_details(bufnr, ns, lines)
     else
-      for i, line in ipairs(lines) do
-        local group = i == #lines and "Comment" or (line:match("^@") or line:match("^↳ @")) and "Identifier"
-        if group then vim.api.nvim_buf_set_extmark(bufnr, ns, i - 1, 0, { end_col = #line, hl_group = group }) end
-      end
+      layout.marks[#lines] = "Comment"
+      ui.highlight_messages(bufnr, ns, lines, layout)
     end
     if resize then resize(title, hints, lines) end
     return lines
@@ -457,6 +457,16 @@ function M.view(snapshot, thread, opts)
     buffer = bufnr, once = true, callback = function() viewers[bufnr] = nil end,
   })
   ui.details_key(bufnr, win, show)
+  if layout.patch then
+    vim.keymap.set("n", "za", function()
+      if details then return end
+      expanded = not expanded
+      messages, cleaned, layout = ui.messages(thread, false, expanded)
+      show(false)
+      vim.api.nvim_win_set_cursor(win, { layout.patch, 0 })
+      vim.cmd("normal! zt")
+    end, { buffer = bufnr, desc = "Expand or collapse suggested patches" })
+  end
   vim.keymap.set("n", "s", function() handoff.stage_threads(binding, { thread }) end,
     { buffer = bufnr, desc = "Stage this GitHub discussion for an agent" })
   vim.keymap.set("n", "a", function()

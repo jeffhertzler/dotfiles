@@ -177,10 +177,51 @@ function M.headline(thread, summary)
   text = text:gsub("%*%*", ""):gsub("`", "")
   if thread.kind == "discussion" then
     text = text:gsub("^@[%w_%-]+%s+", ""):gsub("^On the review of %x+:%s*%-?%s*", "")
+    -- Prefer the bot's own words to its revision preamble. This affects
+    -- only the one-line teaser, never resolution or local status.
+    if rabbit(thread.messages[1]) and text:match("^At revision %x+,") then
+      text = text:match("%.%s+(I .+)") or text
+    end
   elseif rabbit(thread.messages[1]) then
     text = text:gsub("^Failed pre%-merge checks:%s*%-?%s*", "")
   end
   return text ~= "" and text or ("@" .. thread.messages[1].author.login)
+end
+
+-- Only a posted comment or reply is new activity. In particular, edits to
+-- an old bot report must not put it ahead of a newer conversation.
+function M.activity(thread)
+  local latest
+  for _, msg in ipairs(thread.messages) do
+    local date = msg.created_at
+    if type(date) == "string" and date:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d") and (not latest or date > latest) then
+      latest = date
+    end
+  end
+  return latest
+end
+
+local months = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+function M.date(timestamp)
+  if type(timestamp) ~= "string" then return "" end
+  local year, month, day = timestamp:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)")
+  if not year or not months[tonumber(month)] then return "" end
+  return months[tonumber(month)] .. " " .. day .. (year == os.date("!%Y") and "" or " " .. year)
+end
+
+local function newest_first(rows)
+  -- Stable ties keep excerpts from one review in their published order.
+  -- Undated entries in older snapshots retain their slots.
+  local dated, slots = {}, {}
+  for i, row in ipairs(rows) do
+    local date = M.activity(row)
+    if date then
+      slots[#slots + 1] = i
+      dated[#dated + 1] = { row = row, date = date, index = i }
+    end
+  end
+  table.sort(dated, function(a, b) return a.date > b.date or (a.date == b.date and a.index < b.index) end)
+  for i, entry in ipairs(dated) do rows[slots[i]] = entry.row end
 end
 
 -- Shared order for the picker and next/previous. Ordinary threads keep their
@@ -214,6 +255,8 @@ function M.rows(threads, expand)
     end
     rows = vim.list_extend(vim.list_extend(active, excerpts), other)
   end
+  newest_first(rows)
+  newest_first(reports)
   if expand or #reports < 2 or #rows == 0 then return vim.list_extend(rows, reports), {} end
   return rows, reports
 end

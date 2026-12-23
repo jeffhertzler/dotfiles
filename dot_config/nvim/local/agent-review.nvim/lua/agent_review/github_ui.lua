@@ -63,18 +63,52 @@ function M.subject(thread)
   return path .. ":" .. (first and first ~= last and first .. "–" or "") .. last .. (loc.side == "old" and " · old" or "")
 end
 
-function M.messages(thread, original)
+-- Collapse only complete patch fences. Explanations and follow-up text
+-- outside the fence stay visible; staging reads from the original selection.
+local function append_body(lines, layout, body, expand)
+  local source = vim.split(body, "\n", { plain = true })
+  local fence, start, patch
+  for _, line in ipairs(source) do
+    local marker, language = line:match("^%s*(```+)%s*([%w_-]*)")
+    if not marker then marker, language = line:match("^%s*(~~~+)%s*([%w_-]*)") end
+    if fence then
+      if marker and marker:sub(1, #fence) == fence and vim.trim(line) == marker then
+        local count = #lines - start
+        if patch and count >= 8 then
+          layout.patch = layout.patch or start
+          if not expand then
+            for i = #lines, start, -1 do lines[i] = nil end
+            line = "▸ Patch · " .. count .. " lines · za to expand"
+            layout.marks[start] = "Special"
+          end
+        end
+        fence = nil
+      end
+    elseif marker then
+      fence, start = marker, #lines + 1
+      patch = language == "diff" or language == "patch" or language == "suggestion"
+    elseif line:match("^%s*>") then
+      layout.marks[#lines + 1] = "Comment"
+    elseif line == "Suggested fix" then
+      layout.marks[#lines + 1] = "Title"
+    end
+    lines[#lines + 1] = line
+  end
+end
+
+function M.messages(thread, original, expand)
   local lines, changed, fix = {}, false, nil
+  local layout = { marks = {} }
   for i, msg in ipairs(thread.messages) do
     if i > 1 then lines[#lines + 1] = "" end
     local author = (i > 1 and "↳ " or "") .. "@" .. msg.author.login
     if not original then
       local severity = thread.finding and thread.finding.severity or reading.severity(msg)
       if severity and severity ~= "" then author = author .. " · " .. severity end
-      if msg.created_at and (msg.author.kind == "Bot" or thread.kind == "discussion" or thread.report) then
-        author = author .. " · " .. msg.created_at:sub(1, 10)
-      end
+      local date = reading.date(msg.created_at)
+      if date ~= "" then author = author .. " · " .. date .. " " .. msg.created_at:sub(12, 16) .. " UTC" end
     end
+    layout.marks[#lines + 1] = "Identifier"
     lines[#lines + 1] = author
     local body = msg.body
     if not original then
@@ -85,18 +119,29 @@ function M.messages(thread, original)
     end
     body = body:gsub("\r\n", "\n"):gsub("\n+$", "")
     if body == "" then body = not original and thread.report or "(No review text)" end
-    vim.list_extend(lines, vim.split(body, "\n", { plain = true }))
+    append_body(lines, layout, body, original or expand)
   end
   if fix then
     lines[#lines + 1] = ""
-    vim.list_extend(lines, vim.split(fix, "\n", { plain = true }))
+    append_body(lines, layout, fix, expand)
   end
-  return lines, changed
+  return lines, changed or layout.patch ~= nil, layout
 end
 
+function M.highlight_messages(buf, ns, lines, layout)
+  for row, group in pairs(layout.marks) do
+    vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, {
+      end_col = #lines[row], hl_group = group, priority = 150,
+    })
+  end
+end
+
+local preview_ns = vim.api.nvim_create_namespace("agent_review_github_preview")
 function M.preview(ctx)
   local row, preview = ctx.item, ctx.preview
   preview:reset()
+  local buf = type(preview.win) == "table" and preview.win.buf
+  if buf and not vim.api.nvim_buf_is_valid(buf) then return end
   preview:minimal()
   preview:wo({ wrap = true, linebreak = true })
   if row.reports then
@@ -110,13 +155,31 @@ function M.preview(ctx)
     preview:set_lines(lines)
   elseif row.thread then
     preview:set_title(M.subject(row.thread))
-    local lines = M.messages(row.thread)
+    local lines, _, layout = M.messages(row.thread)
+    if layout.patch then
+      for index, group in pairs(layout.marks) do
+        if group == "Special" then lines[index] = lines[index]:gsub("za to expand", "Enter, then za") end
+      end
+    end
+    if row.earlier then
+      local earlier = M.messages(row.earlier)
+      vim.list_extend(lines, { "", "Earlier PR comment · not selected", "" })
+      layout.marks[#lines - 1] = "Comment"
+      layout.marks[#lines + 1] = "Identifier"
+      vim.list_extend(lines, earlier)
+    end
     local refreshed = row.snapshot.completed_at:gsub("T", " "):gsub("Z$", " UTC")
     vim.list_extend(lines, { "", row.status, row.snapshot.pr.title:gsub("%c", " "), "Refreshed " .. refreshed })
     preview:set_lines(lines)
+    if buf then M.highlight_messages(buf, preview_ns, lines, layout) end
   else
     preview:set_title("Private note")
     preview:set_lines(vim.split(row.annotation.body, "\n", { plain = true }))
+  end
+  if buf and row.thread then
+    -- Render Markdown without attaching images from review text.
+    local ok, markdown = pcall(require, "snacks.picker.util.markdown")
+    if ok then markdown.render(buf, { images = false }); return end
   end
   preview:highlight({ ft = "markdown" })
 end
@@ -210,6 +273,9 @@ function M.popup(buf, title, footer, lines)
     opts.style = "minimal"
     win = vim.api.nvim_open_win(buf, true, center(opts))
     vim.wo[win].wrap, vim.wo[win].linebreak = true, true
+  end
+  if vim.bo[buf].filetype == "markdown" then
+    pcall(vim.treesitter.start, buf, "markdown")
   end
   for _, key in ipairs({ "q", "<Esc>" }) do
     vim.keymap.set("n", key, function() vim.api.nvim_win_close(win, false) end,

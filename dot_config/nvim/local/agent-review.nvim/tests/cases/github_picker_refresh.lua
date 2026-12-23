@@ -58,7 +58,7 @@ assert(#picker.items == 7 and not visible.REVIEW_2 and not visible.BLANK)
 assert(visible.SUMMARY and visible.APPROVAL and visible.CHANGES)
 assert(visible.THREAD_1.messages[2].review_id == "REVIEW_2", "keep the inline reply")
 load(fixtures.load())
-assert(picker and #picker.items == 4 and picker.title == "Review · example/project #7")
+assert(picker and #picker.items == 4 and picker.title == "Review · example/project #7 · 1 open thread")
 assert(type(picker.preview) == "function" and not picker.layout.preset, "use the user's picker layout")
 local preview = setmetatable({}, { __index = function() return function() end end })
 function preview:set_lines(lines) self.text = table.concat(lines, "\n") end

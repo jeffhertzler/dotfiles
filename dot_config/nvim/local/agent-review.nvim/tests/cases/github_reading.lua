@@ -97,7 +97,61 @@ local function stage(selection)
 end
 stage({ rows[2], rows[3] })
 assert(staged:find("First finding") and staged:find("Second finding"))
-stage({ rows[7] }); assert(not staged)
+local notify, warning = vim.notify, nil
+vim.notify = function(message) warning = message end
+stage({ rows[7] })
+vim.notify = notify
+assert(not staged and warning:find("nothing staged", 1, true))
 picker.confirm(close, rows[7])
 assert(#picker.items == 2 and picker.items[1].thread.report == "Checks passed" and picker.items[2].thread.report == "Approved")
 assert(vim.deep_equal(review.github.current(), snapshot), "presentation and staging cannot rewrite the cache")
+
+-- A pair of standalone PR comments, a newer reply to an older inline
+-- thread, and an old bot report edited after all three were posted.
+local comments = data.ReviewDiscussion[1].data.repository.pullRequest.comments
+discussion.createdAt, discussion.updatedAt = "2026-09-01T08:00:00Z", "2026-12-05T01:00:00Z"
+local function add_comment(id, date, body, author)
+  comments.nodes[#comments.nodes + 1] = {
+    id = id, createdAt = date, body = body, author = author or { __typename = "User", login = "contributor" },
+    url = "https://github.com/example/project/pull/7#issuecomment-" .. id,
+  }
+  comments.totalCount = #comments.nodes
+end
+add_comment("EARLIER", "2026-12-01T10:00:00Z", "Earlier context only")
+add_comment("LATEST", "2026-12-01T10:01:00Z", marker .. "At revision abc123, the code changed. I withdraw my old concern.", bot)
+local diff = "```diff\n" .. string.rep("+ new line\n", 12) .. "```"
+add_comment("PATCH", "2026-11-29T11:00:00Z", "> Quoted text\n\n" .. diff .. "\nKeep the explanation below")
+reply.createdAt = "2026-11-30T11:00:00Z"
+data.ReviewMessages.THREAD_2[1].data.node.comments.nodes[1].createdAt = "2026-09-01T08:00:00Z"
+loaded = false
+review.github.open("https://github.com/example/project/pull/7", { runner = fixtures.runner(data) }, function(ok, err)
+  assert(ok, err); loaded = true
+end)
+assert(vim.wait(3000, function() return loaded end, 10))
+rows = picker.items
+assert(rows[1].thread.id == "LATEST" and rows[2].thread.id == "EARLIER")
+assert(rows[3].thread.id == "THREAD_1" and rows[4].thread.id == "PATCH")
+local label = vim.inspect(picker.format(rows[1]))
+assert(label:find("Dec 01") and label:find("I withdraw my old concern") and not label:find("abc123"))
+assert(rows[1].earlier == rows[2].thread and not rows[2].earlier, "context must not cross days")
+local preview = setmetatable({}, { __index = function() return function() end end })
+function preview:set_lines(lines) self.text = table.concat(lines, "\n") end
+picker.preview({ item = rows[1], preview = preview })
+assert(preview.text:find("Earlier PR comment · not selected") and preview.text:find("Earlier context only"))
+stage({ rows[1] })
+assert(staged:find("I withdraw") and not staged:find("Earlier context only"))
+picker.confirm(close, rows[4])
+assert(text():find("12 lines · za to expand") and not text():find("+ new line", 1, true))
+assert(text():find("Keep the explanation below") and text():find("> Quoted text"))
+key("za")
+assert(text():find(diff, 1, true))
+key("d"); key("d")
+assert(text():find(diff, 1, true), "details should not re-collapse a patch")
+key("za")
+assert(text():find("za to expand") and not text():find("+ new line", 1, true))
+key("s")
+assert(staged:find("+ new line", 1, true) and not staged:find("za to expand"))
+key("q")
+local incomplete = vim.deepcopy(rows[4].thread)
+incomplete.messages[1].body = "```diff\n" .. string.rep("still visible\n", 12)
+assert(table.concat(ui.messages(incomplete), "\n"):find("still visible"), "unclosed fences must never hide text")
