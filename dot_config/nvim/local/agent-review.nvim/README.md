@@ -88,8 +88,9 @@ All command interactions live under one command with completion:
 :AgentReview list --state=unaddressed
 ```
 
-Press `Space r g o` from a project file, an empty buffer, or the Snacks dashboard.
-A file or diff uses its own checkout. From an empty buffer or dashboard the
+Press `Space r g o` from a project file, Oil, an empty buffer, or the Snacks dashboard.
+A file or diff uses its own checkout. Oil (`nvim .`) uses the local directory it
+displays, including in a linked worktree. From an empty buffer or dashboard the
 current window's working directory (`:pwd`) determines the checkout, even if
 a different project is open in another window. The PR uses the checkout's
 active review session, creating one when needed. Without a URL, discovery

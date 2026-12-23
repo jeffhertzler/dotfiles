@@ -69,8 +69,11 @@ assert(vim.deep_equal(previous, review.github.current()))
 -- window-local cwd, even when a different checkout is visible in a split.
 local code = vim.api.nvim_get_current_win()
 local checkout = root .. "-dashboard"
+assert(vim.system({ "git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+  "commit", "--allow-empty", "-qm", "base" }):wait().code == 0)
+assert(vim.system({ "git", "-C", root, "worktree", "add", "-q", "-b", "topic", checkout }):wait().code == 0)
+assert(vim.fn.getftype(checkout .. "/.git") == "file")
 vim.fn.mkdir(checkout .. "/sub", "p")
-assert(vim.system({ "git", "init", "-q", checkout }):wait().code == 0)
 vim.cmd("new")
 local owner = vim.api.nvim_get_current_win()
 local function lcd(dir) vim.cmd("lcd " .. vim.fn.fnameescape(dir)) end
@@ -126,6 +129,24 @@ lcd(vim.fs.dirname(checkout))
 warnings = {}
 review.github.open(nil, { runner = runner })
 assert(#warnings == 1 and warnings[1]:find("Git checkout", 1, true), vim.inspect(warnings))
+-- nvim . opens Oil. Its displayed directory can differ from :pwd, and a
+-- non-local Oil adapter must not fall back to the local working directory.
+lcd(root)
+local oil, dir = package.loaded.oil, checkout .. "/sub/"
+local oil_buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_name(oil_buf, "oil://" .. dir)
+vim.bo.buftype, vim.bo.filetype = "acwrite", "oil"
+package.loaded.oil = { get_current_dir = function(buf) assert(buf == oil_buf); return dir end }
+selected, warnings = nil, {}
+review.github.open(nil, { runner = runner, picker = false })
+assert(#warnings == 0, table.concat(warnings, "; "))
+assert(vim.wait(2000, function() return selected ~= nil end, 10))
+selected.callback(selected.items[1])
+assert(vim.wait(4000, function() return review.github.current() ~= nil end, 10))
+assert(review.github.current().root == checkout)
+dir = nil
+assert(not review.github.current(), "remote Oil must not expose the local PR")
+package.loaded.oil = oil
 vim.notify = notify
 vim.cmd("close")
 assert(vim.api.nvim_get_current_win() == code and review.github.current().root == root)

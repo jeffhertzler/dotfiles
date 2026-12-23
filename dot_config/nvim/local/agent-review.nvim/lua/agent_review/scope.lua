@@ -30,8 +30,8 @@ function M.current(bufnr)
 end
 
 -- Branch review belongs to the focused window, not the most recently used
--- code buffer elsewhere. A dashboard/empty buffer can own a checkout, but
--- must never become an annotation target or a file-backed review session.
+-- code buffer elsewhere. Directory views can own a checkout, but must
+-- never become annotation targets or file-backed review sessions.
 function M.github(bufnr, winid)
   if not bufnr or bufnr == 0 then bufnr = vim.api.nvim_get_current_buf() end
   local contexts = require("agent_review.context")
@@ -49,13 +49,19 @@ function M.github(bufnr, winid)
   local options = vim.bo[bufnr]
   local blank = vim.api.nvim_buf_get_name(bufnr) == "" and (options.buftype == ""
     or (options.buftype == "nofile" and options.filetype == ""))
-  if not blank and options.filetype ~= "snacks_dashboard" then return nil end
   winid = winid or vim.api.nvim_get_current_win()
   if not vim.api.nvim_win_is_valid(winid) or vim.api.nvim_win_get_buf(winid) ~= bufnr then return nil end
-  local cwd = vim.fn.getcwd(winid)
-  local root = cwd ~= "" and vim.fs.root(cwd, ".git")
+  local dir
+  if options.filetype == "oil" then
+    -- Oil navigates independently of :pwd. Non-local adapters return nil.
+    local oil = package.loaded.oil
+    dir = oil and oil.get_current_dir(bufnr)
+  elseif blank or options.filetype == "snacks_dashboard" then
+    dir = vim.fn.getcwd(winid)
+  end
+  local root = dir and dir ~= "" and vim.fs.root(dir, ".git")
   if not root then return nil end
-  return key(root), { root = root, backend = "git", from_cwd = true }
+  return key(root), { root = root, backend = "git", from_directory = true }
 end
 
 function M.list(scope_key, context)

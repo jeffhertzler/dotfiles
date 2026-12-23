@@ -25,7 +25,7 @@ local function current(opts, create)
     end
   end
   if not session then return nil, "No active review session; use :AgentReview github open first" end
-  return { store = store, session = session, from_cwd = context and context.from_cwd }
+  return { store = store, session = session, from_directory = context and context.from_directory }
 end
 
 function M.current(opts)
@@ -74,7 +74,7 @@ function M.open(url, opts, callback)
   local generation = generations[id]
   if pending[id] then pending[id].cancel() end
   local function valid()
-    if origin.from_cwd and scope.github(owner_buf, owner_win) ~= session.workspace then return false end
+    if origin.from_directory and scope.github(owner_buf, owner_win) ~= session.workspace then return false end
     return generations[id] == generation and store.sessions.active(session.workspace) == session
   end
   local function failure(message)
