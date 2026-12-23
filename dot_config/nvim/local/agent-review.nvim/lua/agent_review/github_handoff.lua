@@ -127,14 +127,40 @@ local function payload(ref, selected, maps)
   return table.concat(vim.list_extend(lines, raw), "\n")
 end
 
-function M.stage(ref, ids)
+-- Picker rows can point at different excerpts of the same published review.
+-- Rebuild selections from the bound snapshot, never from picker-supplied text.
+function M.stage_threads(ref, threads)
+  local ids, parts = {}, {}
+  for _, thread in ipairs(threads) do
+    if not parts[thread.id] then ids[#ids + 1] = thread.id end
+    if thread.finding then
+      parts[thread.id] = parts[thread.id] or {}
+      table.insert(parts[thread.id], thread.finding.index)
+    end
+  end
+  return M.stage(ref, ids, parts)
+end
+
+function M.stage(ref, ids, parts)
   if not M.valid(ref) then return false end
   if #ids == 0 then return reject("Select a GitHub discussion first") end
   local by_id, selected = {}, {}
   for _, thread in ipairs(ref.snapshot.threads) do by_id[thread.id] = thread end
   for _, id in ipairs(ids) do
     if not by_id[id] then return reject("Unknown or duplicate GitHub thread; nothing staged") end
-    selected[#selected + 1], by_id[id] = by_id[id], nil
+    local thread = by_id[id]
+    if parts and parts[id] then
+      local findings = require("agent_review.github_reading").findings(thread)
+      local excerpts = {}
+      for _, index in ipairs(parts[id]) do
+        local part = findings and findings[index]
+        if not part then return reject("Review excerpt unavailable; nothing staged") end
+        excerpts[#excerpts + 1] = "Review excerpt outside diff (unverified location): " .. part.path .. "\n" .. part.body
+      end
+      local msg = vim.tbl_extend("force", thread.messages[1], { body = table.concat(excerpts, "\n\n") })
+      thread = vim.tbl_extend("force", thread, { messages = { msg } })
+    end
+    selected[#selected + 1], by_id[id] = thread, nil
   end
   local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
   local function guard()

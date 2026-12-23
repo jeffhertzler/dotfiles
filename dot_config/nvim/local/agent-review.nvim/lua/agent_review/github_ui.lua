@@ -49,7 +49,10 @@ function M.display_body(body, quoted_only)
   end))
 end
 
+local reading = require("agent_review.github_reading")
+
 function M.subject(thread)
+  if thread.finding then return "Review excerpt · " .. thread.finding.path end
   if thread.kind == "discussion" then return "PR discussion" end
   if thread.kind == "review" then return "Review · " .. (thread.review_state or "submitted"):lower():gsub("_", " ") end
   local loc = thread.location or {}
@@ -60,16 +63,35 @@ function M.subject(thread)
   return path .. ":" .. (first and first ~= last and first .. "–" or "") .. last .. (loc.side == "old" and " · old" or "")
 end
 
-function M.messages(thread)
-  local lines = {}
+function M.messages(thread, original)
+  local lines, changed, fix = {}, false, nil
   for i, msg in ipairs(thread.messages) do
     if i > 1 then lines[#lines + 1] = "" end
-    lines[#lines + 1] = (i > 1 and "↳ " or "") .. "@" .. msg.author.login
-    local body = M.display_body(msg.body):gsub("\r\n", "\n"):gsub("\n+$", "")
-    if body == "" then body = "(No review text)" end
+    local author = (i > 1 and "↳ " or "") .. "@" .. msg.author.login
+    if not original then
+      local severity = thread.finding and thread.finding.severity or reading.severity(msg)
+      if severity and severity ~= "" then author = author .. " · " .. severity end
+      if msg.created_at and (msg.author.kind == "Bot" or thread.kind == "discussion" or thread.report) then
+        author = author .. " · " .. msg.created_at:sub(1, 10)
+      end
+    end
+    lines[#lines + 1] = author
+    local body = msg.body
+    if not original then
+      body = thread.finding and thread.finding.body or reading.body(msg)
+      changed = changed or body ~= msg.body
+      body = M.display_body(body)
+      if i == 1 and #thread.messages > 1 then body, fix = reading.split_fix(msg, body) end
+    end
+    body = body:gsub("\r\n", "\n"):gsub("\n+$", "")
+    if body == "" then body = not original and thread.report or "(No review text)" end
     vim.list_extend(lines, vim.split(body, "\n", { plain = true }))
   end
-  return lines
+  if fix then
+    lines[#lines + 1] = ""
+    vim.list_extend(lines, vim.split(fix, "\n", { plain = true }))
+  end
+  return lines, changed
 end
 
 function M.preview(ctx)
@@ -77,7 +99,16 @@ function M.preview(ctx)
   preview:reset()
   preview:minimal()
   preview:wo({ wrap = true, linebreak = true })
-  if row.thread then
+  if row.reports then
+    preview:set_title("Approvals and reports")
+    local lines = { "Enter to browse", "" }
+    for _, report in ipairs(row.reports) do
+      local first = report.messages[1]
+      local date = first.created_at and " · " .. first.created_at:sub(1, 10) or ""
+      lines[#lines + 1] = report.report .. " · @" .. first.author.login .. date
+    end
+    preview:set_lines(lines)
+  elseif row.thread then
     preview:set_title(M.subject(row.thread))
     local lines = M.messages(row.thread)
     local refreshed = row.snapshot.completed_at:gsub("T", " "):gsub("Z$", " UTC")
@@ -122,6 +153,7 @@ function M.highlight_details(buf, ns, lines, first)
   for i = first or 1, #lines do
     local line = lines[i]
     local label = line:match("^  (.-)  +")
+    if not first and line == "Original GitHub text" then break end
     if label or line:match("^##") or (not first and line:match("^%S")) then
       vim.api.nvim_buf_set_extmark(buf, ns, i - 1, label and 2 or 0, {
         end_col = label and #label + 2 or #line, hl_group = label and "Identifier" or "Title",

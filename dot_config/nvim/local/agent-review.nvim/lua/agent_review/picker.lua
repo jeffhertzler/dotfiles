@@ -1,4 +1,5 @@
 local M = {}
+local reading = require("agent_review.github_reading")
 
 local function format_location(annotation)
   local target = annotation.target
@@ -118,7 +119,7 @@ function M.open(opts)
   local active_session = opts.session and sessions.get(opts.session)
     or (not opts.session and not opts.all and not opts.scope and scope_key and sessions.current(scope_key))
   if active_session then opts.session = active_session.id end
-  local annotations = opts.annotations
+  local annotations = opts._reports and {} or opts.annotations
     or (opts.all and scope.list(nil, context))
     or (active_session and sessions.annotations(active_session.id))
     or (opts.scope and scope.list(scope_key, context))
@@ -146,7 +147,9 @@ function M.open(opts)
         local mapped = github.maps(session_id)
         local checkout = opts.all and (snapshot.root or sessions.get(session_id).file) or nil
         local origin_label = checkout and string.format("GitHub %s #%d · %s", snapshot.pr.repository, snapshot.pr.number, checkout) or "GitHub"
-        for _, thread in ipairs(snapshot.threads) do
+        local rows, reports = reading.rows(snapshot.threads, opts.all or opts.state or opts.thread_ids)
+        if opts._reports then rows = reports end
+        for _, thread in ipairs(rows) do
           local mapping = mapped and mapped.threads[thread.id]
           local has_location = mapping and mapping.mapped
           local state_label = github.thread_state(thread)
@@ -158,7 +161,7 @@ function M.open(opts)
             or (opts.state == "outdated" and thread.outdated)
             or opts.state == state_label
           local first = thread.messages[1]
-          if matches and github.visible(thread) and (not opts.thread_ids or opts.thread_ids[thread.id]) then
+          if matches and (not opts.thread_ids or opts.thread_ids[thread.id]) then
             has_threads = true
             local location = thread.location and thread.location.path or ""
             if thread.kind == "inline" then
@@ -173,15 +176,19 @@ function M.open(opts)
             local label = string.format("[%s · %s%s]", origin_label, state_label, thread.outdated and " · outdated" or "")
             local byline = first.author.login .. count
             if location ~= "" then byline = location .. " · " .. byline end
-            local body = require("agent_review.github_ui").display_body(first.body)
+            local body = thread.finding and thread.finding.title or reading.body(first)
+            body = require("agent_review.github_ui").display_body(body)
             local summary = vim.trim(body:gsub("%s+", " "))
-            local subject = location ~= "" and location or github.thread_state(thread):lower():gsub("_", " ")
+            local subject = opts.thread_ids and location or reading.label(thread, location, summary, github.thread_state(thread))
             local status = label:sub(2, -2):gsub(" · checking location", "")
             table.insert(items, { snapshot = snapshot, thread = thread, session_id = session_id,
               subject = subject, replies = count, summary = summary, status = status, addressed = addressed,
               checkout = checkout,
-              text = label .. " " .. byline .. "  " .. summary })
+              text = label .. " " .. byline .. "  " .. (thread.finding and thread.finding.path .. " " or "") .. summary })
           end
+        end
+        if not opts._reports and #reports > 0 then
+          items[#items + 1] = { reports = reports, text = "▸ Approvals and reports (" .. #reports .. ")" }
         end
       end
     end
@@ -197,6 +204,7 @@ function M.open(opts)
     return
   end
   local function remote_readonly(item)
+    if item and item.reports then return true end
     if item and item.thread then
       vim.notify("GitHub discussions are read-only; use private annotations for local feedback", vim.log.levels.WARN, { title = "Agent Review" })
       return true
@@ -204,7 +212,11 @@ function M.open(opts)
     return false
   end
   local function open_item(item)
-    if item.thread then
+    if item.reports then
+      if require("agent_review.github_handoff").valid(bindings[opts.session]) then
+        M.open(vim.tbl_extend("force", opts, { _reports = true, title = "Approvals and reports" }))
+      end
+    elseif item.thread then
       local sequence = {}
       for _, row in ipairs(items) do
         if row.thread and row.session_id == item.session_id then sequence[#sequence + 1] = row.thread end
@@ -216,39 +228,49 @@ function M.open(opts)
 
   local function stage_threads(picker)
     if context.closed then return end
-    local ids, session_id = {}, nil
+    local threads, session_id = {}, nil
     for _, row in ipairs(picker:selected({ fallback = true })) do
       if not row.thread or (session_id and session_id ~= row.session_id) then
         vim.notify("Select only GitHub discussions from one session; nothing staged", vim.log.levels.WARN)
         return
       end
       session_id = row.session_id
-      ids[#ids + 1] = row.thread.id
+      threads[#threads + 1] = row.thread
     end
     if not session_id then return end
     picker:close()
-    require("agent_review.github_handoff").stage(bindings[session_id], ids)
+    require("agent_review.github_handoff").stage_threads(bindings[session_id], threads)
   end
 
   local ok, snacks = pcall(require, "snacks")
   if ok then
     local ui = require("agent_review.github_ui")
     local function format(item)
+      if item.reports then return { { item.text, "Title" } } end
       if not item.thread then return { { item.text } } end
-      local chunks = { { item.subject, "SnacksPickerFile" } }
+      local headline = reading.headline(item.thread, item.summary)
+      -- In a side-by-side layout long paths and state labels can consume the
+      -- entire list pane. Lead with the finding; the preview has the full path.
+      local lead = not item.checkout and not opts.thread_ids and (item.thread.finding
+        or (item.thread.location and item.thread.resolved and headline ~= ""))
+      local chunks = {}
+      if item.thread.finding and lead then chunks[#chunks + 1] = { "excerpt  ", "Comment" } end
+      if not lead then chunks[#chunks + 1] = { item.subject, "SnacksPickerFile" } end
       if item.checkout then
         local pr = item.snapshot.pr
         local checkout = vim.fn.fnamemodify(item.checkout, ":~")
         chunks[#chunks + 1] = { string.format("  %s #%d · %s", pr.repository, pr.number, checkout), "Comment" }
       end
-      if item.thread.resolved then chunks[#chunks + 1] = { " resolved", "DiagnosticOk" } end
+      if item.thread.resolved then chunks[#chunks + 1] = { lead and "resolved" or " resolved", "DiagnosticOk" } end
       if item.addressed then chunks[#chunks + 1] = { " ✓", "DiagnosticOk" } end
       if item.thread.outdated then chunks[#chunks + 1] = { " outdated", "DiagnosticWarn" } end
-      if item.replies ~= "" then chunks[#chunks + 1] = { item.replies, "Comment" } end
+      if item.replies ~= "" and not lead then chunks[#chunks + 1] = { item.replies, "Comment" } end
       local first = item.thread.messages[1]
-      local summary = item.summary ~= "" and item.summary or ("@" .. first.author.login)
-      chunks[#chunks + 1] = { "  " .. summary }
-      if item.summary == "" and first.created_at then
+      chunks[#chunks + 1] = { (lead and item.thread.finding and "" or "  ") .. headline }
+      if lead then
+        chunks[#chunks + 1] = { "  " .. (item.thread.finding and item.thread.finding.short or item.subject) .. item.replies, "SnacksPickerFile" }
+      end
+      if (item.summary == "" or item.thread.report) and first.created_at then
         chunks[#chunks + 1] = { "  " .. first.created_at:sub(1, 16):gsub("T", " "), "Comment" }
       end
       return chunks
@@ -283,6 +305,11 @@ function M.open(opts)
       actions = {
         stage_threads = has_threads and stage_threads or nil,
         navigate_code = function(picker, item)
+          if item and item.reports then return end
+          if item and item.thread and item.thread.finding then
+            vim.notify("Review excerpts have no verified inline location", vim.log.levels.INFO, { title = "Agent Review" })
+            return
+          end
           picker:close()
           if item and not context.closed then
             if item.thread then require("agent_review").github.navigate(item.thread.id, { session_id = item.session_id, winid = owner_win, expected_pr = item.snapshot.pr })

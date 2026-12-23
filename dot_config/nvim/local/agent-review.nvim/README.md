@@ -118,10 +118,21 @@ The picker uses your Snacks layout when GitHub discussions are present.
 Moving through the results previews each conversation or private note.
 GitHub comments display Unicode emoji using the bundled
 [github/gemoji mapping](lua/agent_review/gemoji.lua). Unknown and image-only
-shortcodes stay as text. The cache and exact Pi message keep the original Markdown.
-Empty `COMMENTED` reviews are hidden from the picker. Inline comments and
-replies remain in their threads, and approvals and change requests stay
-visible even without a summary.
+shortcodes stay as text. Whole-discussion staging keeps the original Markdown.
+Empty `COMMENTED` wrappers are hidden. When there are other discussions,
+multiple routine reports and empty approvals share an **Approvals and reports**
+row. Press Enter to browse them. Explicit state filters and `--all` show
+the matching records without grouping.
+
+For recognized CodeRabbit messages, the reading view omits badges, analysis
+logs and generated prompts. Replies come before lengthy suggested patches.
+Scroll down in `d` to see the original GitHub text. The cache stays unchanged.
+A complete CodeRabbit outside-diff section can produce several **excerpt**
+rows from one review. Their paths are reported, not verified: they do not
+support a code jump. Staging an excerpt includes only the selected finding
+and its source reference, not neighboring findings. The local addressed
+marker still covers the entire review; `a` asks for confirmation first.
+
 On a GitHub row, press `<CR>` to read the conversation or `g` to jump straight
 to verified code. In the discussion popup, `q` or `<Esc>` returns to the file.
 On a mapped discussion, `<CR>` jumps to the reviewed line (equivalent to

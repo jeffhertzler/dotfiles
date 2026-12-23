@@ -320,14 +320,8 @@ function M.navigate(thread_id, opts, callback)
   if result then open(result) end
 end
 
--- GitHub creates empty review wrappers for inline-only comments and replies.
--- Keep the complete cache, but skip these rows in both ways of browsing it.
-function M.visible(thread)
-  return not (thread.kind == "review" and thread.review_state == "COMMENTED"
-    and not thread.messages[1].body:find("%S"))
-end
-
 function M.thread_state(thread)
+  if thread.finding then return "Review excerpt · outside diff" end
   if thread.kind == "inline" or thread.kind == "file" then
     return thread.resolved and "resolved" or "open"
   end
@@ -370,7 +364,7 @@ function M.step(direction)
   local binding, sequence, anchor
   local handoff = require("agent_review.github_handoff")
   if viewer then
-    binding, sequence, anchor = viewer.binding, viewer.sequence, viewer.id
+    binding, sequence, anchor = viewer.binding, viewer.sequence, viewer.thread
     if not handoff.valid(binding) then return false end
   else
     local origin, err = current()
@@ -381,13 +375,15 @@ function M.step(direction)
       return false
     end
   end
-  sequence = sequence or vim.tbl_filter(M.visible, binding.snapshot.threads)
+  sequence = sequence or require("agent_review.github_reading").rows(binding.snapshot.threads)
   if #sequence == 0 then notify("No published discussions", vim.log.levels.INFO); return false end
   if viewer and #sequence == 1 then notify("Only one discussion in this list", vim.log.levels.INFO); return false end
   local at_cursor = not viewer and require("agent_review.render").github_threads_at_cursor()
   local index = direction == 1 and 0 or 1
   for i, thread in ipairs(sequence) do
-    if thread.id == anchor or (at_cursor and at_cursor[thread.id]) then index = i; break end
+    local same = anchor and thread.id == anchor.id and (not anchor.finding
+      or (thread.finding and thread.finding.index == anchor.finding.index))
+    if same or (at_cursor and at_cursor[thread.id]) then index = i; break end
   end
   local next_thread = sequence[(index - 1 + direction) % #sequence + 1]
   if viewer then
@@ -408,12 +404,13 @@ function M.view(snapshot, thread, opts)
   local same_pr = cached and same_comparison(cached.snapshot.pr, snapshot.pr)
   local mapping = same_pr and cached.result and cached.result.threads[thread.id]
   local ui = require("agent_review.github_ui")
-  local messages = ui.messages(thread)
+  local messages, cleaned = ui.messages(thread)
   local addressed = require("agent_review.context").ordinary().state.github_addressed(opts.session_id, thread.id)
   local bufnr = vim.api.nvim_create_buf(false, true)
   local ns = vim.api.nvim_create_namespace("agent_review_github_view")
   local can_navigate = thread.kind == "inline" and (not mapping or mapping.mapped)
-  local footer = "s: stage   a: addressed   d: details   " .. (can_navigate and "Enter: go to code   " or "") .. "Esc: close"
+  local footer = thread.finding and "s: stage excerpt   a: whole review   d: details   Esc: close"
+    or "s: stage   a: addressed   d: details   " .. (can_navigate and "Enter: go to code   " or "") .. "Esc: close"
   local win, resize, details
   local function show(show_details)
     details = show_details
@@ -423,6 +420,11 @@ function M.view(snapshot, thread, opts)
         same_pr and cached.result, function() return addressed end)
       summary[#summary + 1] = ""
       lines = ui.detail_lines(vim.list_extend(summary, refs))
+      if cleaned then
+        vim.list_extend(lines, { "", "Original GitHub text", "" })
+        local original = ui.messages(thread, true)
+        vim.list_extend(lines, original)
+      end
       title, hints = "Review details", "d: conversation   Esc: close"
     else
       title, hints = ui.subject(thread), footer
@@ -450,14 +452,15 @@ function M.view(snapshot, thread, opts)
   vim.bo[bufnr].filetype, vim.bo[bufnr].bufhidden = "markdown", "wipe"
   vim.b[bufnr].agent_review_github = { session_id = opts.session_id, thread_id = thread.id, owner_win = opts.winid or vim.api.nvim_get_current_win(), expected_pr = vim.deepcopy(snapshot.pr) }
   win, resize = ui.popup(bufnr, ui.subject(thread), footer, lines)
-  viewers[bufnr] = { binding = binding, sequence = opts.sequence, id = thread.id }
+  viewers[bufnr] = { binding = binding, sequence = opts.sequence, thread = thread }
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = bufnr, once = true, callback = function() viewers[bufnr] = nil end,
   })
   ui.details_key(bufnr, win, show)
-  vim.keymap.set("n", "s", function() handoff.stage(binding, { thread.id }) end,
+  vim.keymap.set("n", "s", function() handoff.stage_threads(binding, { thread }) end,
     { buffer = bufnr, desc = "Stage this GitHub discussion for an agent" })
   vim.keymap.set("n", "a", function()
+    if thread.finding and vim.fn.confirm("Toggle addressed locally for the entire review, including other findings?", "&Yes\n&No", 2) ~= 1 then return end
     local value = handoff.toggle(binding, thread.id)
     if value == nil then return end
     addressed = value
