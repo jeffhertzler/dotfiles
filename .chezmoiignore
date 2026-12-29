@@ -37,6 +37,7 @@ tests
 .config/shell/greenlight.zsh
 .config/shell/vimme.zsh
 {{- else }}
+AppData
 .bash_profile
 .bashrc
 .local/bin/steam-controller-timeout.py

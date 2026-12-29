@@ -29,6 +29,14 @@ shell with `"C:\Program Files\Git\bin\bash.exe" --login -i`. In either shell,
 Herdr to the work and vimme sessions on `archt`. Inside a Rex pane, WSL
 exposes `rex.exe` as `rex` when no native CLI is available.
 
+The native Windows profile manages `%APPDATA%\rex\init.lua`. In Rex,
+`Ctrl+V` goes to the terminal instead of Rex's local file uploader. In a
+WSL `herdr --remote` session, use it for clipboard images: Herdr transfers
+screenshots to the remote host and pastes the remote path. Use `Ctrl+Shift+V`
+or `Shift+Insert` for normal Rex paste, including text. This changes the
+shortcut in all Rex terminals, not right-click paste or drag and drop.
+Run `rex config reload` after applying the Windows config.
+
 Machine-local SSH configuration and credentials are intentionally not managed.
 
 ## Steam Controller on Windows
