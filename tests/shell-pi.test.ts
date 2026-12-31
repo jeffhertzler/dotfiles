@@ -34,11 +34,23 @@ for (const shell of ["bash", "zsh"]) {
     assert.deepEqual(result.invoked, ["pi-bolt", "--herdr-pi", ...args]);
   });
 
-  test(`${shell}: pb preserves management subcommands`, (t) => {
-    for (const args of [["update", "--extensions"], ["auth", "check", "--provider", "cursor"], ["compile", "--status"]]) {
-      const result = run(t, "pb", args);
+  test(`${shell}: pi-bolt adds the session flag just like pb unless already supplied`, (t) => {
+    for (const args of [[], ["--name", "my session"]]) {
+      const result = run(t, "pi-bolt", args);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.invoked, ["pi-bolt", ...args]);
+      assert.deepEqual(result.invoked, ["pi-bolt", "--herdr-pi", ...args]);
+    }
+    const explicit = run(t, "pi-bolt", ["--herdr-pi", "--resume"]);
+    assert.deepEqual(explicit.invoked, ["pi-bolt", "--herdr-pi", "--resume"]);
+  });
+
+  test(`${shell}: pb and pi-bolt preserve management subcommands`, (t) => {
+    for (const args of [["update", "--extensions"], ["auth", "check", "--provider", "cursor"], ["compile", "--status"]]) {
+      for (const entry of ["pb", "pi-bolt"]) {
+        const result = run(t, entry, args);
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.invoked, ["pi-bolt", ...args]);
+      }
     }
   });
 
