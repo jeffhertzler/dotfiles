@@ -32,6 +32,7 @@ review.annotation.add({ body = "ordinary code note" })
 local a, a_dir = catalogue("a")
 local b = catalogue("b")
 local a_tab = open(a)
+local a_buf = vim.api.nvim_get_current_buf()
 review.annotation.add({ body = "feedback A" })
 local submit = vim.fn.maparg("<leader>rs", "n", false, true).callback
 
@@ -59,7 +60,7 @@ util.herdr = function(...)
   end
   assert(args[1] == "agent" and args[2] == "focus" and args[3] == "p-pi", "must stage and focus, never prompt/Enter")
   -- Closing the feedback view is allowed only after paste and focus complete.
-  assert(vim.api.nvim_tabpage_is_valid(a_tab))
+  assert(reader.for_buffer(a_buf).is_open())
   return ""
 end
 
@@ -84,13 +85,50 @@ assert(editor:find("Assistant response ID: `a-reply`", 1, true))
 assert(editor:find("> # Reply", 1, true) and editor:find("feedback A", 1, true))
 assert(vim.fn.filereadable(a_dir .. "/annotations.json") == 1, "saved comments survive staging")
 
+-- A staged prompt can be lost on a Pi reload. Returning via the buffer
+-- list instead of /feedback must still allow resubmitting the saved draft.
+vim.cmd("buffer " .. a_buf)
+assert(vim.b.pi_feedback and vim.bo.readonly)
+local released = require("agent_review.context").for_buffer()
+assert(released.closed and not reader.for_buffer(a_buf).is_open())
+-- The latest response may have changed by the time we retry.
+local newer = a_dir .. "-newer"
+vim.fn.mkdir(newer, "p")
+vim.fn.writefile({ "# Newer reply" }, newer .. "/source.md")
+json(newer .. "/metadata.json", { schemaVersion = 1, reader = true, piSessionId = "a",
+  assistantMessageId = "newer", feedbackDirectory = newer,
+  sourcePath = newer .. "/source.md", feedbackPath = newer .. "/feedback.json" })
+local catalogue_a = vim.json.decode(vim.fn.readfile(a)[1])
+catalogue_a.latestEntryId = "newer"
+table.insert(catalogue_a.messages, 1, { entryId = "newer", title = "Newer", prompt = "Question",
+  timestamp = "later", onBranch = true, finished = true, sourcePath = newer .. "/source.md",
+  metadataPath = newer .. "/metadata.json", feedbackStatePath = newer .. "/annotations.json" })
+json(a, catalogue_a)
+local draft_path = a_dir .. "/annotations.json"
+local saved = vim.json.decode(table.concat(vim.fn.readfile(draft_path), "\n"))
+saved.annotations[1].body = "feedback A from disk"
+json(draft_path, saved)
+local warnings = {}
+local notify = vim.notify
+vim.notify = function(message) warnings[#warnings + 1] = message end
+local before_retry = #calls
+vim.fn.maparg("<leader>rs", "n", false, true).callback()
+vim.notify = notify
+assert(#calls > before_retry, "Resubmit did not stage: " .. table.concat(warnings, "; "))
+assert(editor:find("feedback A from disk", 1, true), "retry must reload the saved draft")
+assert(released.closed, "a retry must not revive stale callbacks")
+assert(not reader.for_buffer(a_buf).is_open())
+assert(vim.api.nvim_get_current_tabpage() == code_tab)
+assert(vim.api.nvim_get_current_buf() == a_buf, "retry must not replace the user's window")
+vim.cmd("buffer " .. code_buf)
+
 -- A failed paste retains the view and drafts for an ordinary Submit retry.
 a_tab = open(a)
 failed = true
 local before = editor
 vim.fn.maparg("<leader>rs", "n", false, true).callback()
 assert(editor == before and vim.api.nvim_tabpage_is_valid(a_tab))
-assert(review.annotation.list()[1].body == "feedback A")
+assert(review.annotation.list()[1].body == "feedback A from disk")
 failed = false
 
 -- Target selection can complete after focus changes. Close the originating

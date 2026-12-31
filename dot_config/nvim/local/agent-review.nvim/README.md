@@ -400,8 +400,10 @@ Switching buffers never swaps a global store. Input callbacks capture their
 original instance; rendering and debounced saves use the associated instance.
 
 Closing a reader flushes its drafts, disables pending saves, and invalidates
-outstanding annotation accepts. Hidden snapshot buffers survive, but cannot
-submit or save until reopened. Reopening reuses those buffers and reloads drafts.
+outstanding annotation accepts. Hidden snapshot buffers survive. Pressing
+`<leader>rs` on a closed snapshot reopens that exact reply and reloads its saved
+draft before staging, even if a newer reply exists. Ordinary buffer navigation
+does not reopen the reader or enable background saves.
 If flushing fails, the reader remains protected from catalogue clearing.
 
 ### Existing-editor RPC

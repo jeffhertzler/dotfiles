@@ -159,11 +159,35 @@ local function remove_feedback_directory(context)
   end
 end
 
+local function submit_context()
+  local context = current_context()
+  if context then return context end
+
+  -- A successful Submit closes the reader but leaves its snapshot listed.
+  -- Reopen through the reader to validate the catalogue and reload this exact
+  -- draft. Never revive a disposed store or recreate files after /feedback clear.
+  local bufnr = vim.api.nvim_get_current_buf()
+  local previous = contexts[bufnr]
+  if not previous or not previous.metadata.reader then
+    return nil, "The current buffer is not Pi feedback"
+  end
+  local view = require("agent_review.feedback_reader").for_buffer(bufnr)
+  if view and normalized_absolute(vim.api.nvim_buf_get_name(bufnr)) == previous.metadata.sourcePath then
+    local ok, err = view.open({ feedback_state_path = previous.metadata.feedbackDirectory .. "/annotations.json" })
+    if not ok then return nil, "Cannot reopen Pi feedback: " .. tostring(err) end
+    if vim.api.nvim_get_current_buf() == bufnr then
+      context = current_context()
+      if context then return context end
+    end
+  end
+  return nil, "Cannot reopen this reply. Use /feedback to select it again."
+end
+
 function M.submit(opts)
   opts = opts or {}
-  local context = current_context()
+  local context, err = submit_context()
   if not context then
-    notify("The current buffer is not Pi feedback", vim.log.levels.WARN)
+    notify(err, vim.log.levels.WARN)
     return false
   end
 
