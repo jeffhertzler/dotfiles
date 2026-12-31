@@ -330,8 +330,9 @@ working lines there.
 
 ## Pi feedback
 
-Pi's `/feedback` opens the latest completed reply in a reader tab while Pi keeps
-running. It prefers a unique Neovim in the same Herdr tab, then a unique editor
+In Pi, press `Alt+R` or run `/feedback` to open the latest completed reply or
+focus the existing reader while Pi keeps running. It prefers a unique Neovim
+in the same Herdr tab, then a unique editor
 in the same workspace, using the existing Neovim server registry. `NVIM_SERVER`
 or an inherited `NVIM` socket explicitly selects an editor. Multiple matches
 require an explicit choice; failed or uncertain RPC calls never launch a competing

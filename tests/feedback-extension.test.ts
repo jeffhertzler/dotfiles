@@ -29,6 +29,7 @@ function harness(t: test.TestContext) {
   const notices: Array<{ message: string; level: string }> = [];
   const events: any[] = [];
   const commands = new Map<string, any>();
+  const shortcuts = new Map<string, any>();
   const handlers = new Map<string, any>();
   const reader: FeedbackReader = {
     async isOpen() { return open; },
@@ -40,6 +41,7 @@ function harness(t: test.TestContext) {
   };
   const pi: any = {
     registerCommand(name: string, options: any) { commands.set(name, options); },
+    registerShortcut(key: string, options: any) { shortcuts.set(key, options); },
     on(event: string, handler: any) { handlers.set(event, handler); },
     events: { emit: (...args: any[]) => events.push(args) },
     sendMessage() { assert.fail("reading never injects a message"); },
@@ -70,7 +72,7 @@ function harness(t: test.TestContext) {
       comments: [{ id: "feedback-1", body: "Explain this", startLine: 1, endLine: 1, quotedText: ["# Latest reply"] }], ...patch }));
     return path;
   };
-  return { root, pi, entries, notices, events, requests, commands, handlers, reader, ctx, run, directory, catalogue, submit,
+  return { root, pi, entries, notices, events, requests, commands, shortcuts, handlers, reader, ctx, run, directory, catalogue, submit,
     setBranch: (value: any[]) => { branch = value; }, setSession: (value: string) => { sessionId = value; },
     setEditor: (value: string) => { editor = value; }, editor: () => editor, close: () => { open = false; } };
 }
@@ -96,6 +98,17 @@ test("busy Pi opens latest finished current-branch reply without picker, idle wa
   assert.deepEqual(h.events, [], "no long-lived suppression can hide a genuine question from the working agent");
   assert.equal(h.editor(), "");
   assert.equal(statSync(join(h.directory, "a2", "source.md")).mode & 0o777, 0o600);
+});
+
+test("Alt+R opens the latest reply and refocuses the reader without touching a pending prompt", async (t) => {
+  const h = harness(t);
+  h.setEditor("A half-written follow-up");
+  const shortcut = h.shortcuts.get("alt+r");
+  await shortcut.handler(h.ctx);
+  assert.equal(h.requests[0].feedbackStatePath, join(h.directory, "a2", "annotations.json"));
+  await shortcut.handler(h.ctx);
+  assert.ok(h.requests[1].focus);
+  assert.equal(h.editor(), "A half-written follow-up");
 });
 
 for (const scenario of ["empty", "progress-only", "other-branch-only"]) {

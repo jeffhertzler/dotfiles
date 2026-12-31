@@ -1,4 +1,4 @@
-import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -186,59 +186,66 @@ export function installFeedbackExtension(pi: ExtensionAPI, options: { reader?: F
   pi.on("agent_settled", refresh);
   pi.on("session_tree", refresh);
   pi.on("session_start", refresh);
-  pi.registerCommand("feedback", {
-    description: "Read replies in your workspace Neovim while Pi works, or open a reader pane if none exists. Submit in Neovim stages feedback through Agent Bridge. /feedback clear removes saved drafts.",
-    handler: async (args, ctx) => {
-      if (ctx.mode !== "tui") {
-        ctx.ui.notify("Feedback requires interactive mode", "error");
+
+  const handleFeedback = async (args: string, ctx: ExtensionContext) => {
+    if (ctx.mode !== "tui") {
+      ctx.ui.notify("Feedback requires interactive mode", "error");
+      return;
+    }
+    const action = args.trim();
+    if (!["", "clear"].includes(action)) {
+      ctx.ui.notify("Usage: /feedback [clear]", "warning");
+      return;
+    }
+    if (launching) {
+      ctx.ui.notify("Feedback reader is already opening", "warning");
+      return;
+    }
+    launching = true;
+    const directory = sessionDirectory(ctx);
+    const cwd = ctx.cwd;
+    try {
+      // Snapshot before any Herdr awaits. Session replacement must not redirect
+      // an in-flight reader command into the new conversation's files.
+      const catalogue = action === "" ? publishCatalogue(ctx) : undefined;
+      const handle = readHandle(directory);
+      const open = handle ? await reader.isOpen(handle) : false;
+      if (action === "clear") {
+        if (open) throw new Error("Close the feedback reader before clearing its drafts");
+        rmSync(directory, { recursive: true, force: true });
+        ctx.ui.notify("Cleared saved feedback drafts and snapshots", "info");
         return;
       }
-      const action = args.trim();
-      if (!["", "clear"].includes(action)) {
-        ctx.ui.notify("Usage: /feedback [clear]", "warning");
+      if (open && handle) {
+        await reader.focus(handle);
         return;
       }
-      if (launching) {
-        ctx.ui.notify("Feedback reader is already opening", "warning");
+      const latest = catalogue!.messages.find((message) => message.entryId === catalogue!.latestEntryId);
+      if (!latest) {
+        ctx.ui.notify("No completed reply yet", "info");
         return;
       }
-      launching = true;
-      const directory = sessionDirectory(ctx);
-      const cwd = ctx.cwd;
       try {
-        // Snapshot before any Herdr awaits. Session replacement must not redirect
-        // an in-flight reader command into the new conversation's files.
-        const catalogue = action === "" ? publishCatalogue(ctx) : undefined;
-        const handle = readHandle(directory);
-        const open = handle ? await reader.isOpen(handle) : false;
-        if (action === "clear") {
-          if (open) throw new Error("Close the feedback reader before clearing its drafts");
-          rmSync(directory, { recursive: true, force: true });
-          ctx.ui.notify("Cleared saved feedback drafts and snapshots", "info");
-          return;
-        }
-        if (open && handle) {
-          await reader.focus(handle);
-          return;
-        }
-        const latest = catalogue!.messages.find((message) => message.entryId === catalogue!.latestEntryId);
-        if (!latest) {
-          ctx.ui.notify("No completed reply yet", "info");
-          return;
-        }
-        try {
-          const created = await reader.open({ cataloguePath: join(directory, "catalogue.json"), feedbackStatePath: latest.feedbackStatePath, cwd });
-          writeJsonAtomically(join(directory, "reader.json"), created);
-        } catch (error) {
-          if ((error as any).readerHandle) writeJsonAtomically(join(directory, "reader.json"), (error as any).readerHandle);
-          throw error;
-        }
+        const created = await reader.open({ cataloguePath: join(directory, "catalogue.json"), feedbackStatePath: latest.feedbackStatePath, cwd });
+        writeJsonAtomically(join(directory, "reader.json"), created);
       } catch (error) {
-        ctx.ui.notify(`Feedback: ${error instanceof Error ? error.message : String(error)}`, "error");
-      } finally {
-        launching = false;
+        if ((error as any).readerHandle) writeJsonAtomically(join(directory, "reader.json"), (error as any).readerHandle);
+        throw error;
       }
-    },
+    } catch (error) {
+      ctx.ui.notify(`Feedback: ${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      launching = false;
+    }
+  };
+
+  pi.registerCommand("feedback", {
+    description: "Read replies (Alt+R) in your workspace Neovim while Pi works, or open a reader pane if none exists. Submit in Neovim stages feedback through Agent Bridge. /feedback clear removes saved drafts.",
+    handler: handleFeedback,
+  });
+  pi.registerShortcut("alt+r", {
+    description: "Open or focus the feedback reader (/feedback)",
+    handler: (ctx) => handleFeedback("", ctx),
   });
 }
 
